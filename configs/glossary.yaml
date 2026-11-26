@@ -1,0 +1,35 @@
+# 术语表：只影响用词一致性，不改变条目结构。
+# 格式：terms 下 中文 -> English
+terms:
+  # 品类
+  戒指: ring
+  项链: necklace
+  手链: bracelet
+  手镯: bangle
+  吊坠: pendant
+  耳环: earrings
+  胸针: brooch
+  # 宝石
+  蓝宝石: sapphire
+  红宝石: ruby
+  石榴石: garnet
+  钻石: diamond
+  祖母绿: emerald
+  碧玺: tourmaline
+  坦桑石: tanzanite
+  # 材质
+  18K金: 18K gold
+  铂金: platinum
+  玫瑰金: rose gold
+  银: silver
+  # 工艺 / 品质
+  镶嵌: setting
+  满镶: pavé setting
+  切工: cut
+  火彩: fire
+  净度: clarity
+  # 尺寸 / 销售
+  克拉: carat
+  号: size
+  包邮: free shipping
+  顺丰: SF Express

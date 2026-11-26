@@ -1,0 +1,14 @@
+# 深度学习依赖（GPU）。**M5 首次引入**，M1~M4 不需要。
+#
+# 为什么单独一个文件：
+# - M1（PyAV 解码）、M2（RapidOCR/ONNX）、M3（faster-whisper/CTranslate2）都不需要 torch；
+# - M5 的 LaMa 需要 torch，且 RTX 5070 是 Blackwell(sm_120)，**必须 cu128 轮子**，
+#   稳定版旧轮子没有 sm_120 kernel，装了也会报 "no kernel image is available"；
+# - 下载体积 ~2.5 GB，不应拖累前四个里程碑的安装时间。
+#
+# 用法（M5）：
+#   .venv\Scripts\python.exe -m pip install -r requirements\gpu.in
+# 然后生成锁文件：pip freeze > requirements/gpu.lock
+
+--extra-index-url https://download.pytorch.org/whl/cu128
+torch>=2.7

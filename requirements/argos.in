@@ -1,0 +1,8 @@
+﻿# Argos 依赖：--no-deps 安装主包，避免经 stanza 拖入 torch（与 M5 的 cu128 冲突）
+#   .venv\Scripts\python.exe -m pip install --no-deps -r requirements\argos.in
+# 注意：argostranslate 1.11 的 `translate` 模块会 import stanza（→ torch）。
+# 因此在 M5 装好 cu128 torch 之前，Argos 的 available() 会返回 False，
+# 降级链会自动走到 passthrough。M5 之后 Argos 即可用。
+argostranslate>=1.9
+sentencepiece>=0.2
+ctranslate2>=4.4

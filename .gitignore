@@ -1,0 +1,31 @@
+# --- runtime artifacts ---
+runs/
+.scratch/
+*.log
+
+# --- toolchain (downloaded, not vendored) ---
+tools/bin/
+tools/downloads/
+tools/_tmp/
+
+# --- python ---
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+.coverage
+
+# --- media ---
+*.mp4
+*.mkv
+*.mov
+*.wav
+!tests/fixtures/**/*.mp4
+packaging/output/
+*.exe

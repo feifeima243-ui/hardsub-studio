@@ -1,0 +1,94 @@
+"""本地服务端 DTO（P1.1）。
+
+字段全部来自 `runs/<id>/manifest.json` 与 `qc_report.json` 的真实结构，
+不造"看起来合理"的字段——GUI 只展示这里有的东西。
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class QcSummary(BaseModel):
+    passed: bool
+    cer: float | None = None
+    residual_rate: float | None = None
+    n_segments: int | None = None
+    issues: int = 0
+
+
+class RunSummary(BaseModel):
+    run_id: str
+    created_at: str | None = None
+    input_name: str
+    input_path: str | None = None
+    app_version: str | None = None
+    run_dir: str | None = None
+
+    status: Literal["done", "failed", "incomplete", "running"] = "incomplete"
+    elapsed_s: float | None = None
+    stages_done: int = 0
+    stages_total: int = 13
+
+    qc: QcSummary | None = None
+    # 逻辑名 → 相对 run 目录的路径（仅包含实际存在的产物）
+    artifacts: dict[str, str] = Field(default_factory=dict)
+
+
+class HistoryOut(BaseModel):
+    runs: list[RunSummary]
+    total: int
+    runs_root: str
+
+
+class HealthOut(BaseModel):
+    ok: bool = True
+    version: str
+    ffmpeg_ok: bool
+    ollama_ok: bool
+    gpu: bool
+    runs_root: str
+
+
+class RunRequest(BaseModel):
+    video_path: str
+    run_dir: str | None = None
+    overrides: list[str] = Field(default_factory=list)
+
+
+class JobOut(BaseModel):
+    job_id: str
+    state: Literal["queued", "running", "done", "failed", "cancelled"]
+    video_name: str
+    video_path: str
+    run_dir: str
+    run_id: str | None = None
+    created_at: float
+    started_at: float | None = None
+    finished_at: float | None = None
+    elapsed_s: float | None = None
+    returncode: int | None = None
+    error: str | None = None
+    queue_position: int | None = None
+    log_tail: list[str] = Field(default_factory=list)
+
+
+class JobListOut(BaseModel):
+    jobs: list[JobOut]
+    total: int
+
+
+class SubtitleEdit(BaseModel):
+    segment_id: str
+    start: float | None = None
+    end: float | None = None
+    text: str | None = None
+
+
+class ReburnRequest(BaseModel):
+    segments: list[SubtitleEdit] = Field(default_factory=list)
+    # True = 用提交的列表整体替换（编辑器语义：表格就是全量字幕）
+    # False = 只按 segment_id 增量更新
+    replace_all: bool = False

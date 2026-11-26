@@ -1,0 +1,26 @@
+硬字幕工坊 v1.0.0 已安装完成。
+
+【首次使用前请准备两件事】
+
+1) 本地翻译服务 Ollama（必需）
+   本软件默认用 qwen2.5:7b-instruct 做中译英，全部在本机运行，不上传任何画面。
+   - 下载安装：https://ollama.com/download
+   - 安装后在命令行执行一次：
+         ollama pull qwen2.5:7b-instruct
+   程序启动时会自动检测；若未就绪，设置页会显示“Ollama 未运行”。
+
+2) FFmpeg
+   安装包已内置 ffmpeg.exe / ffprobe.exe（tools\bin\ffmpeg\bin），无需另外安装。
+
+【数据存放位置】
+   - 程序本体：安装目录（例如 C:\Program Files\hardsub-studio）
+   - 用户数据：%LOCALAPPDATA%\hardsub-studio
+       runs\   历史任务与中间产物
+       logs\   运行日志
+   卸载程序不会删除该目录，方便你在重装后继续查看历史。
+
+【首次运行】
+   双击桌面「硬字幕工坊」即可。把视频拖进首页虚线框，点击「开始处理」。
+   处理完成后可在历史记录里打开成片或质检报告。
+
+祝使用愉快。

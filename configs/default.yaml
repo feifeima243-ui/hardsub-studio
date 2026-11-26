@@ -1,0 +1,165 @@
+# 全局下载根目录：**任何 >100MB 的下载都必须落在这里**（评审硬约束，防 C 盘爆满）
+paths:
+  download_dir: D:\dulizhanziliao\deepseek\downloads
+  models_dir: D:\dulizhanziliao\deepseek\downloads\models
+  hf_home: D:\dulizhanziliao\deepseek\downloads\hf_cache
+  ollama_models_dir: D:\dulizhanziliao\deepseek\ollama_models
+
+# hardsub-studio 默认配置
+# 所有字段都有内置默认值；这里显式列出，方便你按需注释掉。
+# 未知字段会直接报错（防止拼写错误静默失效）。
+
+runtime:
+  runs_dir: runs
+  tools_dir: tools
+  ffmpeg_path: null          # 显式指定则优先于自动发现
+  device: auto               # auto | cuda | cpu
+  threads: 0                 # 0 = 自动
+  log_level: INFO
+  offline: true              # true: 禁止一切外网请求（下载需 --allow-network）
+  vram_policy: sequential    # sequential: 阶段间卸载模型 | resident: 全部常驻(≥16GB)
+  vram_budget_mb: 0          # 0 = 显存 * 0.9
+  max_concurrency: 1         # 本机可用内存 ~3.6GB，M1 起固定为 1
+  frame_buffer_mb: 0         # 0 = min(可用内存*0.5, 1536)
+
+network:
+  pip_index: auto            # auto | official | tsinghua | aliyun
+  hf_endpoint: auto          # auto | official | hf_mirror
+  ffmpeg_mirror: auto        # auto | gyan | huawei
+
+video:
+  max_duration_s: 0.0        # 0 = 不限制
+  crop_black_bars: true
+  scene_detect: true
+  scene_sample_fps: 6.0
+  scene_threshold: 0.18      # 降采样灰度帧差阈值；竖屏手持素材别设太低
+
+ocr:
+  backend: rapidocr          # rapidocr(CPU 默认) | paddle(GPU 待 M7 评估)
+  lang: chi_sim+eng          # 先用中文模型（ch_PP-OCRv4）；英文能力 M2 已实测，见 docs/05-m2-notes.md
+  sample_fps_coarse: 3.0     # M2 改 3fps：2fps 对 0.4s 快节奏只有 78.6% 覆盖
+  sample_fps_fine: 12.0      # 候选窗内加密帧率（只在"文本变了"时才真正 OCR）
+  min_conf: 0.5
+  use_gpu: false
+  min_text_height_px: 12
+  det_limit_side_len: 736
+  det_limit_type: max
+  use_cls: false
+  min_box_height_px: 8
+  change_threshold: 0.30     # 区域文本签名变化超过此值才重新 OCR
+  max_gap_s: 1.5             # 即使没变，也至少每 1.5s 识别一次
+  escalate_fps: 6.0          # 候选区之外的空档补扫帧率
+  escalate_max_frames: 240
+
+regions:
+  iou_match: 0.30            # 轨迹匹配最低分
+  center_dy_ratio: 0.80      # 垂直中心偏移容忍（相对字高）
+  height_ratio_tol: 0.50     # 字高变化容忍
+  title_height_ratio: 1.80   # 中位字高 > 1.8x 全局中位 → 判为 title
+  title_min_height_px: 56
+  watermark_coverage: 0.85   # 常驻文本覆盖率超过此值 → 疑似水印
+  merge_gap_s: 0.60          # 时间窗合并间隔
+  gap_scan_min_s: 1.00       # 空档超过此长度才补扫
+
+asr:
+  enabled: true
+  model: small               # tiny|base|small|medium|large-v3
+  language: zh
+  word_timestamps: true      # 空格恢复与断句的基础，必须开
+  compute_type: int8
+  beam_size: 5
+  vad_filter: true
+  hf_endpoint: auto          # auto|official|hf_mirror；本机 huggingface.co 不可达，会走 hf-mirror
+  timeout_s: 1800
+
+timeline:
+  source: visual             # visual(默认)|asr|fused
+  snap_tolerance_ms: 150
+  min_duration_s: 0.2
+  max_cps_en: 20.0
+  energy_fps: 30.0           # 边界精修时的逐帧能量采样率
+  energy_enter: 0.010        # 进入阈值（防纹理误触发）
+  energy_exit: 0.004         # 退出阈值（防淡出闪烁）
+  asr_weight: 0.35
+  max_shift_s: 0.20          # 已废弃（junction 算法不再使用），保留避免旧配置报错
+  search_pad_s: 0.35         # junction 搜索半径 = 2 x 此值（默认 ±0.7s）
+  transition_min_change: 0.28  # 换行帧最小掩膜变化强度，低于此值退回中点
+  spacing_cjk_latin: true    # 中英边界补空格（在 s60_align 做）
+
+translate:
+  backend: ollama            # ollama | openai_compat | argos | passthrough | manual
+  fallback_chain: [ollama, argos, passthrough]
+  target_lang: en            # 固定英文，不支持多目标语言
+  source_lang: zh
+  batch_size: 10
+  context_lines: 2
+  max_chars_per_line: 42
+  glossary_path: configs/glossary.yaml
+  timeout_s: 120
+  cache: true
+  ollama:
+    endpoint: http://127.0.0.1:11434
+    model: qwen2.5:3b-instruct
+    num_ctx: 4096
+    temperature: 0.2
+  openai_compat:
+    endpoint: http://127.0.0.1:8080/v1
+    model: local
+    api_key: not-needed
+
+mask:
+  refine: false            # M5 定版：矩形硬覆盖，杜绝漏字
+  dilation_ratio: 0.35       # 膨胀半径 = ratio * 字高
+  min_dilation_px: 3
+  temporal_stabilize: true
+  feather_px: 2
+
+inpaint:
+  backend: lama              # lama(默认) | sttn | propainter | opencv | none
+  chunk_frames: 30
+  overlap_frames: 4
+  flicker_guard: true
+  allow_noncommercial: false # ProPainter 为 S-Lab 非商用许可，需显式开启
+  concurrency: 1             # 8GB 显存 + 15GB 内存不足以开两个擦除 worker
+
+fonts:
+  allow_system_fonts: false
+  require_glyph_check: true  # 校验 A-Z a-z 0-9 常用标点
+  default_family: Noto Sans CJK SC
+  default_serif_family: Noto Serif CJK SC
+  fonts_dir: assets/fonts
+  # 按 StyleHint.glyph_class 给默认字体；空字符串 = 必须用户手选（UI 会拦住）
+  font_candidates:
+    serif: Noto Serif CJK SC
+    sans: Noto Sans CJK SC
+    rounded: ""
+    handwritten: ""
+  suggesters: []             # 阶段二；空 = 关闭字体建议
+
+burnin:
+  mode: inpaint              # inpaint | semi_transparent | new_bottom
+  plate_alpha: 225           # 底板不透明度（0-255）
+  plate_color: "#000000"     # 底板颜色
+  backend: ass_libass        # ass_libass | pil_raster
+  font_file: null
+  font_family: null
+  crf: 18
+  preset: medium
+  safe_margin_px: 24
+  max_lines: 2
+  size_tolerance_px: 3
+
+review:
+  required: true
+  show_title_by_default: false   # title 轨迹默认折叠（只记录不处理）
+
+ui:
+  host: 127.0.0.1
+  port: 7860
+  share: false                   # 必须 false：承诺不上传视频
+
+qc:
+  readback_frames: 16
+  wer_max: 0.15
+  residual_max: 0.05
+  flicker_max: 0.08

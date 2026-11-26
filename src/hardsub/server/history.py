@@ -1,0 +1,156 @@
+"""扫描 `runs/` 目录，产出历史列表（P1.1）。
+
+设计原则：**任何一个 run 坏掉都不能让整个列表失败**。
+manifest 缺失、JSON 损坏、字段类型不对——一律降级为该 run 标记 `incomplete`，
+而不是抛异常把 `/history` 打成 500。
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+from .schemas import QcSummary, RunSummary
+
+STAGES_TOTAL = 13
+
+# 与 contracts/reports.py::StageStatus 对齐：
+# done/skipped 都算"该阶段已就绪"（skipped = 缓存命中）
+COMPLETE_STATUS = {"done", "skipped"}
+FAILED_STATUS = {"failed"}
+RUNNING_STATUS = {"running"}
+
+# 逻辑名 → 相对路径（与各 stage 的产物落点一致）
+ARTIFACT_PATHS: dict[str, str] = {
+    # output/ 是给用户看的"成品目录"（S110 会复制一份过去）
+    "output_video": "output/final.mp4",
+    "output_srt": "output/tgt.srt",
+    "output_dir": "output",
+    "final_video": "stages/s110_burnin/output/final.mp4",
+    "clean_video": "stages/s100_mux/clean/clean_av.mp4",
+    "qc_html": "stages/s120_qc/qc/qc_report.html",
+    "qc_json": "stages/s120_qc/qc/qc_report.json",
+    "target_srt": "stages/s70_translate/subs/tgt.srt",
+    "target_ass": "stages/s110_burnin/subs/tgt.ass",
+    "source_json": "stages/s60_align/segments/segments_final.json",
+}
+
+
+STALE_RUNNING_S = 600.0
+
+
+def _age_seconds(run_dir: Path) -> float:
+    try:
+        return max(0.0, time.time() - (run_dir / "manifest.json").stat().st_mtime)
+    except OSError:
+        return float("inf")
+
+
+def _read_json(path: Path) -> dict | None:
+    try:
+        with path.open(encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else None
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _qc_summary(run_dir: Path) -> QcSummary | None:
+    data = _read_json(run_dir / ARTIFACT_PATHS["qc_json"])
+    if not data:
+        return None
+    metrics = data.get("metrics") or {}
+    return QcSummary(
+        passed=bool(data.get("passed")),
+        cer=metrics.get("readback_cer_mean"),
+        residual_rate=metrics.get("residual_rate"),
+        n_segments=metrics.get("n_segments"),
+        issues=len(data.get("issues") or []),
+    )
+
+
+def _artifacts(run_dir: Path) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for name, rel in ARTIFACT_PATHS.items():
+        if (run_dir / rel).is_file():
+            found[name] = rel
+    return found
+
+
+def summarize_run(run_dir: Path) -> RunSummary:
+    manifest = _read_json(run_dir / "manifest.json") or {}
+    stages = manifest.get("stages") or {}
+    if not isinstance(stages, dict):
+        stages = {}
+
+    done = sum(1 for s in stages.values() if isinstance(s, dict) and s.get("status") in COMPLETE_STATUS)
+    statuses = {s.get("status") for s in stages.values() if isinstance(s, dict)}
+
+    if statuses & FAILED_STATUS:
+        status = "failed"
+    elif statuses & RUNNING_STATUS:
+        # 进程被 kill 后 manifest 会残留 running：超过 10 分钟没动过就视为中断，
+        # 否则历史列表里会挂着一堆"进行中"，用户以为还在跑。
+        stale = _age_seconds(run_dir) > STALE_RUNNING_S
+        status = "incomplete" if stale else "running"
+    elif done >= STAGES_TOTAL:
+        status = "done"
+    else:
+        status = "incomplete"
+
+    elapsed = 0.0
+    has_elapsed = False
+    for s in stages.values():
+        if isinstance(s, dict) and isinstance(s.get("duration_s"), (int, float)):
+            elapsed += float(s["duration_s"])
+            has_elapsed = True
+
+    input_path = manifest.get("input_path")
+    return RunSummary(
+        run_id=str(manifest.get("run_id") or run_dir.name),
+        created_at=manifest.get("created_at"),
+        input_name=Path(input_path).name if input_path else run_dir.name,
+        input_path=input_path,
+        app_version=manifest.get("app_version"),
+        run_dir=str(run_dir.resolve()),
+        status=status,
+        elapsed_s=round(elapsed, 1) if has_elapsed else None,
+        stages_done=done,
+        stages_total=STAGES_TOTAL,
+        qc=_qc_summary(run_dir),
+        artifacts=_artifacts(run_dir),
+    )
+
+
+def scan_runs(runs_root: str | Path, *, limit: int = 50) -> list[RunSummary]:
+    """按创建时间倒序列出 run；坏目录跳过而不是报错。"""
+    root = Path(runs_root)
+    if not root.is_dir():
+        return []
+
+    entries: list[tuple[float, RunSummary]] = []
+    for child in root.iterdir():
+        if not child.is_dir() or child.name.startswith("."):
+            continue
+        if not (child / "manifest.json").is_file():
+            continue
+        summary = summarize_run(child)
+        # 排序键：优先 manifest.created_at，缺失则用目录 mtime
+        key = 0.0
+        if summary.created_at:
+            from datetime import datetime
+
+            try:
+                key = datetime.fromisoformat(summary.created_at).timestamp()
+            except ValueError:
+                key = 0.0
+        if key == 0.0:
+            try:
+                key = child.stat().st_mtime
+            except OSError:
+                key = 0.0
+        entries.append((key, summary))
+
+    entries.sort(key=lambda pair: pair[0], reverse=True)
+    return [s for _, s in entries[: max(0, limit)]]
