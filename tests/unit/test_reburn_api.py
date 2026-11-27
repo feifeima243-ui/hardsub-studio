@@ -50,7 +50,10 @@ def _fake_run(root: Path, run_id: str = "run1", *, with_source: bool = True,
 
 
 @pytest.fixture()
-def api(tmp_path: Path):
+def api(tmp_path: Path, monkeypatch):
+    # 关键：`/config/data-dir` 会写真实 %LOCALAPPDATA%，测试必须隔离
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
+    monkeypatch.delenv("HSR_DATA_HOME", raising=False)
     runs = tmp_path / "runs"
     runs.mkdir()
     _fake_run(runs)

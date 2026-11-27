@@ -38,6 +38,15 @@ def _localappdata() -> Path:
     return root / APP_DIR_NAME
 
 
+# 出现这些片段的路径一定是"跑测试时被写进来的"，绝不能当真
+_TEST_MARKERS = ("pytest-of-", "pytest-", "\\Temp\\", "/Temp/", "\\tmp\\", "/tmp/")
+
+
+def looks_like_test_path(path: str | Path) -> bool:
+    text = str(path)
+    return any(marker in text for marker in _TEST_MARKERS)
+
+
 def settings_file() -> Path:
     """配置文件**始终**在默认位置，否则改完目录就找不回来了。"""
     return _localappdata() / "settings.json"
@@ -53,7 +62,7 @@ def data_home() -> Path:
     if env:
         return Path(env).expanduser()
     saved = _read_settings().get("data_dir")
-    if saved:
+    if saved and not looks_like_test_path(saved):
         return Path(saved).expanduser()
     return default_data_home()
 
@@ -88,8 +97,19 @@ def _read_settings() -> dict:
 
 
 def apply_saved_settings() -> Path:
-    """启动最早期调用：把 settings.json 里的 data_dir 灌进环境变量。"""
+    """启动最早期调用：把 settings.json 里的 data_dir 灌进环境变量。
+
+    防御：如果保存的路径带着 pytest / Temp 痕迹（跑测试时被写进真实配置的），
+    直接丢弃并恢复默认——否则用户装好程序会看到一个 Temp 目录，且历史全是空的。
+    """
     saved = _read_settings().get("data_dir")
+    if saved and looks_like_test_path(saved):
+        try:
+            reset_data_dir()
+        except OSError:
+            pass
+        os.environ.pop(ENV_DATA_HOME, None)
+        return data_home()
     if saved and not os.environ.get(ENV_DATA_HOME):
         os.environ[ENV_DATA_HOME] = str(saved)
     return data_home()

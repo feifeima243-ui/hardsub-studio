@@ -13,6 +13,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 from qfluentwidgets import (
+    InfoBarPosition,
     BodyLabel,
     ComboBox,
     FluentIcon as FIF,
@@ -271,7 +272,9 @@ class HomePage(QWidget):
             return
         if kind == "log":
             if msg.get("job_id") == self.job_id:
-                self.log.append(msg.get("line", ""))
+                line = msg.get("line", "")
+                self.log.append(line)
+                self._maybe_warn_translate(line)
             return
         if msg.get("job_id") not in (self.job_id, None):
             return
@@ -354,6 +357,32 @@ class HomePage(QWidget):
                 duration=8000,
                 parent=self.window(),
             )
+
+    # ------------------------------------------------------------------ 翻译告警
+
+    def _clear_translate_banner(self) -> None:
+        bar = getattr(self, "_translate_bar", None)
+        if bar is not None:
+            try:
+                bar.close()
+            except RuntimeError:
+                pass
+        self._translate_bar = None
+
+    def _maybe_warn_translate(self, line: str) -> None:
+        """翻译降级为 passthrough 时，界面必须给出醒目的持久警告。"""
+        if "翻译服务异常" not in line and "本次翻译未成功" not in line:
+            return
+        if getattr(self, "_translate_bar", None) is not None:
+            return
+        self._translate_bar = InfoBar.warning(
+            "翻译服务异常 · 当前为未翻译直出模式",
+            "Ollama 不可用或模型未下载，成片会保留原文字幕。\n"
+            "请在设置页确认 Ollama 状态，执行 `ollama pull qwen2.5:7b-instruct` 后重新处理。",
+            duration=-1,          # 不自动消失，用户手动关闭
+            position=InfoBarPosition.TOP_RIGHT,
+            parent=self.window(),
+        )
 
     # ------------------------------------------------------------------ 底板样式
 

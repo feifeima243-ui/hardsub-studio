@@ -170,3 +170,20 @@ def test_events_from_other_jobs_are_ignored(qapp, video: Path) -> None:
 )
 def test_log_classify(line: str, level: str) -> None:
     assert classify(line) == level
+
+
+def test_passthrough_warning_banner(qapp, video: Path) -> None:
+    """翻译降级时，界面要弹持久警告条（而不是只写一行日志）。"""
+    client = FakeClient()
+    page = HomePage("http://127.0.0.1:1", client)
+    page.drop.select(video)
+    page._start()
+    page._on_submitted({"job_id": "j1", "state": "running", "run_dir": "runs/j1"})
+
+    assert getattr(page, "_translate_bar", None) is None
+    page._on_event({
+        "type": "log", "job_id": "j1",
+        "line": "[告警] 翻译服务异常：真实翻译后端均不可用，当前为「未翻译直出」模式",
+    })
+    assert page._translate_bar is not None, "应弹出翻译异常警告条"
+    page._clear_translate_banner()

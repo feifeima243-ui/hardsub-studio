@@ -34,7 +34,10 @@ def test_env_override_wins(fake_localappdata: Path, tmp_path: Path, monkeypatch)
     assert appdirs.logs_root() == target / "logs"
 
 
-def test_set_and_read_data_dir(fake_localappdata: Path, tmp_path: Path) -> None:
+def test_set_and_read_data_dir(fake_localappdata: Path, tmp_path: Path, monkeypatch) -> None:
+    # pytest 的 tmp_path 本身带 "pytest-of-"，会被"测试路径防护"挡掉；
+    # 这条测试只是想验证读写，先把防护关掉。
+    monkeypatch.setattr(appdirs, "_TEST_MARKERS", ("__never__",))
     target = tmp_path / "我的数据"
     appdirs.set_data_dir(target)
     assert (target / "runs").is_dir()
@@ -77,8 +80,9 @@ def test_ensure_data_dirs_creates(fake_localappdata: Path, tmp_path: Path, monke
     assert (target / "runs").is_dir() and (target / "logs").is_dir()
 
 
-def test_settings_with_bom_is_readable(fake_localappdata: Path, tmp_path: Path) -> None:
+def test_settings_with_bom_is_readable(fake_localappdata: Path, tmp_path: Path, monkeypatch) -> None:
     """记事本 / PowerShell 写出的带 BOM JSON 也必须能读（真实踩过的坑）。"""
+    monkeypatch.setattr(appdirs, "_TEST_MARKERS", ("__never__",))
     target = tmp_path / "bomdata"
     target.mkdir()
     cfg = appdirs.settings_file()
@@ -87,3 +91,26 @@ def test_settings_with_bom_is_readable(fake_localappdata: Path, tmp_path: Path) 
     cfg.write_text(payload, encoding="utf-8-sig")
 
     assert appdirs.data_home() == target
+
+
+def test_test_path_is_rejected(fake_localappdata: Path, tmp_path: Path) -> None:
+    """跑测试时被写进真实配置的 Temp 路径必须被忽略，否则用户装好会看到 Temp 目录。"""
+    bad = fake_localappdata / "Temp" / "pytest-of-1" / "case0" / "data"
+    cfg = appdirs.settings_file()
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text(json.dumps({"data_dir": str(bad)}), encoding="utf-8")
+
+    assert appdirs.looks_like_test_path(bad) is True
+    assert appdirs.data_home() == appdirs.default_data_home()
+
+
+def test_apply_saved_settings_cleans_test_path(fake_localappdata: Path, tmp_path: Path) -> None:
+    bad = fake_localappdata / "Temp" / "pytest-of-9" / "x"
+    cfg = appdirs.settings_file()
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text(json.dumps({"data_dir": str(bad)}), encoding="utf-8")
+
+    appdirs.apply_saved_settings()
+    assert appdirs.data_home() == appdirs.default_data_home()
+    saved = json.loads(cfg.read_text(encoding="utf-8"))
+    assert "data_dir" not in saved

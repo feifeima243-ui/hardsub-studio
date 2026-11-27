@@ -59,7 +59,10 @@ def test_has_audio_detects(tmp_path: Path, clips: dict[str, Path]) -> None:
 # --------------------------------------------------------------------------- 数据目录
 
 
-def test_data_dir_endpoint_switches_runs_root(tmp_path: Path) -> None:
+def test_data_dir_endpoint_switches_runs_root(tmp_path: Path, monkeypatch) -> None:
+    # 该端点会写真实 %LOCALAPPDATA%\hardsub-studio\settings.json，测试必须隔离
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
+    monkeypatch.delenv("HSR_DATA_HOME", raising=False)
     runs = tmp_path / "runs0"
     app = create_app(runs_root=runs, probe=False)
     client = TestClient(app)
@@ -76,7 +79,9 @@ def test_data_dir_endpoint_switches_runs_root(tmp_path: Path) -> None:
     assert client.get("/history").json()["runs_root"] == str(target / "runs")
 
 
-def test_data_dir_endpoint_rejects_unwritable(tmp_path: Path) -> None:
+def test_data_dir_endpoint_rejects_unwritable(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
+    monkeypatch.delenv("HSR_DATA_HOME", raising=False)
     app = create_app(runs_root=tmp_path / "runs0", probe=False)
     client = TestClient(app)
 

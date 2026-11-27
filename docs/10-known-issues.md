@@ -135,6 +135,40 @@ ffmpeg 222 MB、opencv 126 MB、PySide6 94 MB、av 74 MB、ctranslate2 65 MB。
 反向术语表只在**输出仍含英文原词**时才能替换；译成了另一个中文词就无能为力。
 后续可在 zh 目标下加一条"术语必须命中"的二次校验，或换更大的模型。
 
+
+## 一点九、v1.0.0 第五轮：两处组合 Bug（P0）
+
+### 1. 测试把真实配置写脏了
+
+**现象**：安装后「设置 → 历史目录」显示
+`C:\Users\...\Temp\pytest-of-...\test_data_dir_endpoint_switch0\新数据\runs`。
+
+**根因**：`POST /config/data-dir` 会 `persist()` 到**真实** `%LOCALAPPDATA%\hardsub-studio\settings.json`，
+而单测没有隔离 `LOCALAPPDATA`，于是跑一次测试就把开发者机器上的真实配置改成了 pytest 临时目录。
+
+**修复（双层）**：
+1. 所有会写配置的测试都 `monkeypatch.setenv("LOCALAPPDATA", tmp)`，跑完不再写入真实配置（验证：跑完整套测试后 `settings.json` 不存在）；
+2. 程序启动时自愈：`apply_saved_settings()` 若发现 `data_dir` 含 `pytest-of-` / `Temp` 等测试特征，
+   直接丢弃并恢复默认，同时 `data_home()` 也拒绝使用这类路径。
+
+> 教训：**测试的副作用面要按"真实世界"评估**——写文件、改注册表、起服务都算。
+> 一个没隔离的 `setenv` 就可能污染用户配置，而且只在"这台机器上跑过测试"时才复现。
+
+### 2. 翻译降级是静默的
+
+**现象**：Ollama 明明连着，却直接走 `passthrough`，日志只有一行
+「后端 ollama: 不可用」，用户完全看不懂"为什么没翻译"。
+
+**根因**：后端可用性、批翻译失败都只打 INFO；`passthrough` 是"永远可用"的后端，
+链式选择自然落到它，且没有任何面向用户的提示。
+
+**修复**：
+- 后端不可用 / 批翻译失败 / 单条失败一律 `[错误]` 级日志（GUI 里是红字）；
+- 落到 `passthrough` 时额外打 `[告警] 翻译服务异常：… 当前为「未翻译直出」模式`；
+- 收尾再打一条 `[错误] 本次翻译未成功：后端=… 未译 N 条`；
+- **GUI 收到该告警会弹出持久黄色警告条**（不自动消失），提示检查 Ollama 与模型；
+- 报告里新增 `backend_errors` / `degraded_to_passthrough` 字段，便于事后排查。
+
 ## 二、工程教训（八轮排雷）
 
 ### 教训 1：执行了 ≠ 生效了

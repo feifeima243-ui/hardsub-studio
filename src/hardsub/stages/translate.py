@@ -100,17 +100,29 @@ class TranslateStage(Stage):
         elapsed = 0.0
         batch_times: list[float] = []
 
+        backend_errors: list[str] = []
         if missing:
             backend = None
             for cand in chain:
                 ok, why = cand.available()
-                ctx.log(f"后端 {cand.name}: {'可用' if ok else '不可用'} - {why}")
                 if ok:
+                    ctx.log(f"后端 {cand.name}: 可用 - {why}")
                     backend = cand
                     used_backend = cand.name
                     break
+                # 不可用必须显式可见：之前只打 INFO，用户完全看不出"为什么没翻译"
+                backend_errors.append(f"{cand.name}: {why}")
+                ctx.log(f"[错误] 后端 {cand.name} 不可用：{why}")
             if backend is None:
-                raise HsrError("所有翻译后端都不可用；检查 Ollama 是否启动、模型是否下载")
+                raise HsrError(
+                    "所有翻译后端都不可用：\n  " + "\n  ".join(backend_errors)
+                    + "\n请确认 `ollama serve` 在运行，并已 `ollama pull <模型>`。"
+                )
+            if used_backend == "passthrough":
+                ctx.log(
+                    "[告警] 翻译服务异常：真实翻译后端均不可用，当前为「未翻译直出」模式"
+                    "（成片会保留原文字幕）。"
+                )
 
             try:
                 pending = [items[i] for i in missing]
@@ -120,13 +132,14 @@ class TranslateStage(Stage):
                     try:
                         outs = backend.translate(batch, context=ctx_text)
                     except HsrError as exc:
-                        ctx.log(f"批翻译失败（{len(batch)} 条），降级单条：{exc}")
+                        ctx.log(f"[错误] 批翻译失败（{len(batch)} 条），降级单条：{exc}")
                         outs = []
                         for single in batch:
                             try:
                                 outs.append(backend.translate([single])[0])
                             except HsrError as exc2:  # noqa: PERF203
                                 failures.append(f"{single.segment_id}: {exc2}")
+                                ctx.log(f"[错误] 单条翻译失败 {single.segment_id}：{exc2}")
                                 outs.append(single.text)
                     # 条数对不代表内容对：整批平移时直接作废，改逐条
                     verdict = check_alignment([it.text for it in batch], outs)
@@ -138,6 +151,7 @@ class TranslateStage(Stage):
                                 outs.append(backend.translate([single])[0])
                             except HsrError as exc2:  # noqa: PERF203
                                 failures.append(f"{single.segment_id}: {exc2}")
+                                ctx.log(f"[错误] 单条翻译失败 {single.segment_id}：{exc2}")
                                 outs.append(single.text)
 
                     # 方案 B：批结果里检出中文 → 该条单独重翻（batch_size=1），仍失败才记 failure
@@ -216,6 +230,8 @@ class TranslateStage(Stage):
             "max_chars": tcfg.max_chars_per_line,
             "glossary_terms": len(glossary),
             "failures": failures[:10],
+            "backend_errors": backend_errors,
+            "degraded_to_passthrough": used_backend == "passthrough",
             "flags": _flag_counts(out.segments),
         }
         rp = ctx.write_json("translate/report.json", report)
@@ -225,6 +241,11 @@ class TranslateStage(Stage):
             f"后端 {used_backend}，耗时 {report['elapsed_s']}s，"
             f"未译 {untranslated} 条，失败 {report['n_failed']} 条"
         )
+        if used_backend == "passthrough" or untranslated:
+            ctx.log(
+                f"[错误] 本次翻译未成功：后端={used_backend}，未译 {untranslated} 条，"
+                f"失败 {report['n_failed']} 条。请检查翻译服务后再重跑（或先修好 Ollama）。"
+            )
         return {"segments_tgt": sp, "tgt_srt": srt_path, "report": rp}
 
 
