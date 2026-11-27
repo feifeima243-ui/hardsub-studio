@@ -41,6 +41,10 @@ class FakeClient(QObject):
     def probe(self, base: str) -> None:
         self.probed_with.append(base)
 
+    def post(self, path: str, on_done, payload=None) -> None:
+        self.requests.append(path)
+        on_done(200, {"ok": True, "models": ["qwen2.5:7b-instruct"]})
+
 
 def _run(run_dir: Path, *, status: str = "done", cer: float | None = 0.056, residual: float | None = 0.21) -> dict:
     return {
@@ -162,3 +166,26 @@ def test_settings_test_backend_validates_scheme(qapp) -> None:
     page.api_edit.setText("127.0.0.1:9")
     page._test_backend()
     assert client.probed_with == []  # 没带 scheme，不应发请求
+
+
+def test_settings_shows_missing_model_and_button(qapp) -> None:
+    page = SettingsPage("http://127.0.0.1:1", None, FakeClient())
+    page._on_health(200, {
+        "version": "1.0.0", "gpu": True, "ffmpeg_ok": True,
+        "ollama_ok": True, "ollama_models": [], "ollama_model": "qwen2.5:3b-instruct",
+        "ollama_model_ok": False, "runs_root": "D:/runs", "ollama_models_dir": "D:/models",
+    })
+    assert "读不到模型" in page.v_ollama.text()
+    assert page.ollama_button.isHidden() is False   # 未显示的父窗口下 isVisible() 恒为 False
+
+
+def test_settings_hides_button_when_model_ok(qapp) -> None:
+    page = SettingsPage("http://127.0.0.1:1", None, FakeClient())
+    page._on_health(200, {
+        "version": "1.0.0", "gpu": True, "ffmpeg_ok": True,
+        "ollama_ok": True, "ollama_models": ["qwen2.5:3b-instruct"],
+        "ollama_model": "qwen2.5:3b-instruct", "ollama_model_ok": True,
+        "runs_root": "D:/runs", "ollama_models_dir": "D:/models",
+    })
+    assert "✓" in page.v_ollama.text()
+    assert page.ollama_button.isHidden() is True

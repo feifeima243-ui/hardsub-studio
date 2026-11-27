@@ -50,6 +50,11 @@ class HealthOut(BaseModel):
     ollama_ok: bool
     gpu: bool
     runs_root: str
+    # Ollama 的"连上"与"模型可用"是两回事：服务在跑但模型目录没被读到时会返回空列表
+    ollama_models: list[str] = Field(default_factory=list)
+    ollama_model: str = ""
+    ollama_model_ok: bool = False
+    ollama_models_dir: str = ""
 
 
 class RunRequest(BaseModel):

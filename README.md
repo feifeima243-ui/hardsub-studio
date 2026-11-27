@@ -125,6 +125,14 @@ hsr run -i x.mp4 --set burnin.mode=semi_transparent
 首页的「字幕处理模式」下拉框对应这三种模式，无需改配置文件。
 
 
+### Ollama 状态自查与一键修复
+
+设置 → 系统状态 会显示「已连接 · 模型 N 个 · <模型名> ✓」。
+若显示「已连接，但读不到模型」，点 **「重启本地 Ollama（带模型目录）」**：
+程序会杀掉 `ollama app.exe` 守护进程并以正确的 `OLLAMA_MODELS` 重新拉起服务。
+
+> 该问题常见于「Ollama 随开机自启，但启动时环境里还没有 OLLAMA_MODELS」。
+
 ### 翻译失败不再静默
 
 后端不可用会以 `[错误]` 出现在日志里；若最终降级为 `passthrough`，

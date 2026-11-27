@@ -81,6 +81,13 @@ class SettingsPage(QWidget):
         self.v_gpu = self._kv(inner, card, "GPU")
         self.v_ffmpeg = self._kv(inner, card, "FFmpeg")
         self.v_ollama = self._kv(inner, card, "Ollama")
+        row = QHBoxLayout()
+        row.addSpacing(88)
+        self.ollama_button = PushButton("重启本地 Ollama（带模型目录）", card)
+        self.ollama_button.setVisible(False)
+        row.addWidget(self.ollama_button, 0)
+        row.addStretch(1)
+        inner.addLayout(row)
         self.v_runs = self._kv(inner, card, "历史目录")
         layout.addWidget(card)
 
@@ -153,6 +160,7 @@ class SettingsPage(QWidget):
         layout.addStretch(1)
 
         self.test_button.clicked.connect(self._test_backend)
+        self.ollama_button.clicked.connect(self._restart_ollama)
         self.change_dir_button.clicked.connect(self._change_data_dir)
         self.reset_dir_button.clicked.connect(self._reset_data_dir)
         return page
@@ -242,12 +250,49 @@ class SettingsPage(QWidget):
             self.v_version.setText(f"后端不可用（HTTP {status}）")
             for label in (self.v_gpu, self.v_ffmpeg, self.v_ollama, self.v_runs):
                 label.setText("—")
+            self.ollama_button.setVisible(False)
             return
         self.v_version.setText(str(payload.get("version", "—")))
         self.v_gpu.setText("可用（CUDA）" if payload.get("gpu") else "不可用（回退 CPU）")
         self.v_ffmpeg.setText("已就绪" if payload.get("ffmpeg_ok") else "缺失，请先 fetch-ffmpeg")
-        self.v_ollama.setText("已连接" if payload.get("ollama_ok") else "未运行")
         self.v_runs.setText(str(payload.get("runs_root", "—")))
+
+        models = payload.get("ollama_models") or []
+        wanted = payload.get("ollama_model") or ""
+        if not payload.get("ollama_ok"):
+            self.v_ollama.setText("未运行")
+            self.ollama_button.setVisible(True)
+        elif payload.get("ollama_model_ok"):
+            self.v_ollama.setText(f"已连接 · 模型 {len(models)} 个 · {wanted} ✓")
+            self.ollama_button.setVisible(False)
+        else:
+            self.v_ollama.setText(
+                f"已连接，但读不到模型（{wanted} 缺失，当前 {len(models)} 个）——翻译会降级为直出"
+            )
+            self.ollama_button.setVisible(True)
+
+    def _restart_ollama(self) -> None:
+        if self.client is None:
+            return
+        self.ollama_button.setEnabled(False)
+        self.v_ollama.setText("正在重启 Ollama（带上模型目录）…")
+        self.client.post("/ollama/restart", self._on_ollama_restarted)
+
+    def _on_ollama_restarted(self, status: int, payload: dict | None) -> None:
+        self.ollama_button.setEnabled(True)
+        if status == 200 and isinstance(payload, dict) and payload.get("ok"):
+            models = payload.get("models") or []
+            InfoBar.success("Ollama 已重启", f"已加载 {len(models)} 个模型", duration=5000, parent=self.window())
+        else:
+            detail = (payload or {}).get("error") or (payload or {}).get("detail") or f"HTTP {status}"
+            InfoBar.warning(
+                "重启后仍未读到模型",
+                f"{detail}\n模型目录：{(payload or {}).get('models_dir', '—')}\n"
+                "可在命令行执行 `ollama list` 确认；若为空，检查 OLLAMA_MODELS 是否指向模型目录。",
+                duration=10000,
+                parent=self.window(),
+            )
+        self.refresh()
 
     # ------------------------------------------------------------------ 切换
 

@@ -169,6 +169,42 @@ ffmpeg 222 MB、opencv 126 MB、PySide6 94 MB、av 74 MB、ctranslate2 65 MB。
 - **GUI 收到该告警会弹出持久黄色警告条**（不自动消失），提示检查 Ollama 与模型；
 - 报告里新增 `backend_errors` / `degraded_to_passthrough` 字段，便于事后排查。
 
+
+## 一点十、v1.0.0 第六轮：Ollama「连着但没模型」
+
+**现象**：设置页显示「Ollama 已连接」，翻译却直接降级 passthrough。
+新增的告警条写着「Ollama 不可用或模型未下载」，与「已连接」互相矛盾，用户无从下手。
+
+**真正的原因**：`/api/tags` 能返回 200（服务在跑），但模型列表是空的。
+根因是 **`ollama app.exe` 守护进程用"它自己的旧环境"重启 serve**：
+没有 `OLLAMA_MODELS` 时，服务读默认目录，而模型在 `D:\...\ollama_models`。
+只 `taskkill ollama.exe` 没用——守护进程会立刻把 serve 拉回来，环境依旧是错的。
+
+**修复**：
+
+1. `/health` 现在区分"连接"与"模型可用"：
+   ```json
+   {"ollama_ok": true, "ollama_models": [], "ollama_model": "qwen2.5:3b-instruct",
+    "ollama_model_ok": false, "ollama_models_dir": "D:\\...\\ollama_models"}
+   ```
+2. 设置页展示「已连接 · 模型 2 个 · xxx ✓」；模型缺失时显示
+   「已连接，但读不到模型 —— 翻译会降级为直出」，并出现
+   **「重启本地 Ollama（带模型目录）」** 按钮。
+3. 新增 `POST /ollama/restart`：**先杀 `ollama app.exe` 守护进程**，再杀 serve，
+   然后用显式 `OLLAMA_MODELS` 拉起 serve，轮询 `/api/tags` 直到模型出现。
+
+**安装版实测**：
+
+```
+坏状态（serve 用 C:\nope\models 启动）:
+  ollama_ok=True  models=0  model_ok=False
+POST /ollama/restart -> ok=True models=qwen2.5:3b-instruct,qwen2.5:7b-instruct
+修复后: ollama_ok=True models=2 model_ok=True
+```
+
+**教训**：健康检查不能只看"端口通不通"。**服务可达 ≠ 依赖就绪**，
+要检查"这个功能真正需要的东西"（这里是"模型名是否被服务看到"）。
+
 ## 二、工程教训（八轮排雷）
 
 ### 教训 1：执行了 ≠ 生效了

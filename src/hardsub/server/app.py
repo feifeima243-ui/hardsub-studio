@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 import threading
@@ -55,6 +56,20 @@ def _ffmpeg_path() -> Path | None:
         return bundled
     found = shutil.which("ffmpeg")
     return Path(found) if found else None
+
+
+def _ollama_status(timeout: float = 1.5) -> dict:
+    """返回 {"ok", "models", "error"}：ok 只代表服务可达，不代表模型可用。"""
+    import json
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=timeout) as resp:
+            data = json.loads(resp.read(65536) or b"{}")
+        models = [m.get("name") or m.get("model") or "" for m in data.get("models", [])]
+        return {"ok": True, "models": [m for m in models if m], "error": ""}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "models": [], "error": f"{type(exc).__name__}: {exc}"}
 
 
 def _ollama_ok(timeout: float = 1.0) -> bool:
@@ -125,13 +140,78 @@ def create_app(
 
     @app.get("/health", response_model=HealthOut)
     def health() -> HealthOut:
+        status = _ollama_status() if probe else {"ok": False, "models": [], "error": ""}
+        try:
+            from ..config import load_config
+
+            wanted = load_config(None).translate.ollama.model
+        except Exception:  # noqa: BLE001
+            wanted = ""
         return HealthOut(
             version=_app_version(),
             ffmpeg_ok=_ffmpeg_path() is not None,
-            ollama_ok=_ollama_ok() if probe else False,
+            ollama_ok=bool(status["ok"]),
             gpu=_gpu_ok() if probe else False,
             runs_root=str(app.state.runs_root),
+            ollama_models=list(status["models"]),
+            ollama_model=wanted,
+            ollama_model_ok=bool(wanted) and wanted in status["models"],
+            ollama_models_dir=os.environ.get("OLLAMA_MODELS", ""),
         )
+
+    @app.post("/ollama/restart")
+    def restart_ollama() -> dict:
+        """带正确 OLLAMA_MODELS 重启本地 Ollama。
+
+        真实场景：Ollama 随登录自启，但那时的环境没有 OLLAMA_MODELS，
+        于是服务读的是默认目录、模型列表为空 —— 表现为"已连接但翻译降级"。
+        """
+        import shutil as _shutil
+        import subprocess as _subprocess
+        import time as _time
+
+        from ..runtime.appdirs import data_home  # noqa: F401  (保持导入一致性)
+
+        candidates = [
+            os.environ.get("HSR_OLLAMA_EXE", ""),
+            r"D:\dulizhanziliao\deepseek\ollama_app\ollama.exe",
+            _shutil.which("ollama") or "",
+        ]
+        exe = next((c for c in candidates if c and Path(c).is_file()), "")
+        if not exe:
+            raise HTTPException(status_code=400, detail="找不到 ollama.exe（可用环境变量 HSR_OLLAMA_EXE 指定）")
+
+        try:
+            from ..config import load_config
+
+            models_dir = load_config(None).paths.ollama_models_dir
+        except Exception:  # noqa: BLE001
+            models_dir = os.environ.get("OLLAMA_MODELS", "")
+
+        # 必须先杀 "ollama app.exe"（托盘守护）：只杀 serve 的话，
+        # 守护进程会立刻用**它自己的旧环境**把 serve 拉起来，模型目录依旧是错的。
+        for image in ("ollama app.exe", "ollama.exe"):
+            _subprocess.run(
+                ["taskkill", "/F", "/IM", image],
+                capture_output=True, timeout=15,
+                creationflags=getattr(_subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        _time.sleep(2.0)
+
+        env = os.environ.copy()
+        env["OLLAMA_MODELS"] = models_dir
+        _subprocess.Popen(
+            [exe, "serve"], env=env, stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL,
+            creationflags=getattr(_subprocess, "CREATE_NO_WINDOW", 0)
+            | getattr(_subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+        )
+        for _ in range(40):
+            _time.sleep(0.5)
+            st = _ollama_status()
+            if st["ok"] and st["models"]:
+                return {"ok": True, "models": st["models"], "models_dir": models_dir}
+        st = _ollama_status()
+        return {"ok": False, "models": st["models"], "models_dir": models_dir, "error": st["error"]}
 
     @app.get("/history", response_model=HistoryOut)
     def history(limit: int = Query(default=50, ge=1, le=500)) -> HistoryOut:
