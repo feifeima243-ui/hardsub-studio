@@ -187,3 +187,32 @@ def test_passthrough_warning_banner(qapp, video: Path) -> None:
     })
     assert page._translate_bar is not None, "应弹出翻译异常警告条"
     page._clear_translate_banner()
+
+
+def test_stale_banner_cleared_after_success(qapp, video: Path, tmp_path: Path) -> None:
+    """旧告警不能一直挂着：新任务成功且本次没降级时，要撤掉。"""
+    client = FakeClient()
+    page = HomePage("http://127.0.0.1:1", client)
+    page.drop.select(video)
+    page._start()
+    page._on_submitted({"job_id": "j1", "state": "running", "run_dir": str(tmp_path)})
+    page._on_event({"type": "log", "job_id": "j1", "line": "[告警] 翻译服务异常：当前为未翻译直出模式"})
+    assert page._translate_bar is not None
+
+    # 第二个任务：翻译正常（没有告警行）→ 完成后旧告警应被清掉
+    page._start()
+    page._on_submitted({"job_id": "j2", "state": "running", "run_dir": str(tmp_path)})
+    page._on_event({"type": "job", "job_id": "j2", "state": "done", "elapsed_s": 10, "run_dir": str(tmp_path)})
+    assert page._translate_bar is None
+
+
+def test_banner_kept_when_job_still_degraded(qapp, video: Path, tmp_path: Path) -> None:
+    client = FakeClient()
+    page = HomePage("http://127.0.0.1:1", client)
+    page.drop.select(video)
+    page._start()
+    page._on_submitted({"job_id": "j1", "state": "running", "run_dir": str(tmp_path)})
+    page._on_event({"type": "log", "job_id": "j1", "line": "[告警] 翻译服务异常"})
+    page._on_event({"type": "job", "job_id": "j1", "state": "done", "elapsed_s": 10, "run_dir": str(tmp_path)})
+    assert page._translate_bar is not None   # 这次确实降级了，保留
+    page._clear_translate_banner()

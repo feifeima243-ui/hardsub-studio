@@ -265,6 +265,11 @@ class SettingsPage(QWidget):
         elif payload.get("ollama_model_ok"):
             self.v_ollama.setText(f"已连接 · 模型 {len(models)} 个 · {wanted} ✓")
             self.ollama_button.setVisible(False)
+            # 模型已恢复：首页那条"翻译服务异常"的告警已经过期，撤掉
+            win = self.window()
+            clear = getattr(win, "clear_translate_banner", None)
+            if callable(clear):
+                clear()
         else:
             self.v_ollama.setText(
                 f"已连接，但读不到模型（{wanted} 缺失，当前 {len(models)} 个）——翻译会降级为直出"

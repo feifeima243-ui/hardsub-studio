@@ -215,6 +215,9 @@ class HomePage(QWidget):
     def _start(self) -> None:
         if not self.video_path or self.client is None:
             return
+        # 新任务开始：撤掉上一轮遗留的翻译告警，并重置"本次是否降级"
+        self._clear_translate_banner()
+        self._job_degraded = False
         self.log.clear()
         self.progress.reset()
         self.start_button.setEnabled(False)
@@ -301,6 +304,9 @@ class HomePage(QWidget):
                     f"任务结束：{state}（耗时 {msg.get('elapsed_s')}s）",
                     level="ok" if ok else "error",
                 )
+                if ok and not getattr(self, "_job_degraded", False):
+                    # 本次翻译没降级 → 之前的告警已过期，立刻撤掉
+                    self._clear_translate_banner()
                 if ok:
                     final = self._final_path()
                     if final is not None:
@@ -373,16 +379,22 @@ class HomePage(QWidget):
         """翻译降级为 passthrough 时，界面必须给出醒目的持久警告。"""
         if "翻译服务异常" not in line and "本次翻译未成功" not in line:
             return
+        self._job_degraded = True
         if getattr(self, "_translate_bar", None) is not None:
             return
         self._translate_bar = InfoBar.warning(
             "翻译服务异常 · 当前为未翻译直出模式",
-            "Ollama 不可用或模型未下载，成片会保留原文字幕。\n"
-            "请在设置页确认 Ollama 状态，执行 `ollama pull qwen2.5:7b-instruct` 后重新处理。",
-            duration=-1,          # 不自动消失，用户手动关闭
+            "Ollama 不可用或模型未加载，成片会保留原文字幕。\n"
+            "请到「设置 → 系统状态」确认模型是否就绪；"
+            "若显示「已连接但读不到模型」，点「重启本地 Ollama」即可。",
+            duration=-1,          # 不自动消失，但要能被"环境恢复"或"新任务"清掉
             position=InfoBarPosition.TOP_RIGHT,
             parent=self.window(),
         )
+
+    def clear_translate_banner(self) -> None:
+        """外部（例如设置页发现模型恢复）调用，撤掉过期告警。"""
+        self._clear_translate_banner()
 
     # ------------------------------------------------------------------ 底板样式
 

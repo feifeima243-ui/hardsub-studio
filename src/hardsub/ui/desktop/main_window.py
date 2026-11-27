@@ -75,6 +75,10 @@ class MainWindow(FluentWindow):
 
     # ------------------------------------------------------------------ 导航
 
+    def clear_translate_banner(self) -> None:
+        """把"环境已恢复"的通知转给首页，撤掉过期的翻译告警。"""
+        self.home_page.clear_translate_banner()
+
     def switch_to(self, key: str) -> None:
         """key: home | history | settings"""
         mapping = {

@@ -189,3 +189,22 @@ def test_settings_hides_button_when_model_ok(qapp) -> None:
     })
     assert "✓" in page.v_ollama.text()
     assert page.ollama_button.isHidden() is True
+
+
+def test_settings_clears_banner_when_model_ok(qapp) -> None:
+    calls: list[int] = []
+
+    class FakeWindow:
+        def clear_translate_banner(self) -> None:
+            calls.append(1)
+
+    page = SettingsPage("http://127.0.0.1:1", None, FakeClient())
+    page.window = lambda: FakeWindow()      # type: ignore[assignment]
+
+    page._on_health(200, {
+        "version": "1.0.0", "gpu": True, "ffmpeg_ok": True,
+        "ollama_ok": True, "ollama_models": ["qwen2.5:3b-instruct"],
+        "ollama_model": "qwen2.5:3b-instruct", "ollama_model_ok": True,
+        "runs_root": "D:/runs", "ollama_models_dir": "D:/models",
+    })
+    assert calls == [1]      # 环境恢复 → 撤掉过期告警
