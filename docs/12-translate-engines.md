@@ -1,7 +1,7 @@
 # 翻译引擎自定义：设计与实施计划
 
 > 目标：本地模型 / 云端 API 可切换，带 Token 统计与成本预估，API Key 安全存储。
-> 状态：**S1 已完成**（后端引擎 + 统计）· S2 UI 与服务端接口待做 · S3 打包验收待做
+> 状态：**S1 / S2 已完成**（后端引擎 + 统计 + UI + 安全）· S3 打包验收已完成
 
 ---
 
@@ -84,3 +84,41 @@
 - 用 stub 云端 + 真实 Ollama 各跑一次端到端，核对 token 与成本显示
 - 重新打包 Setup.exe，安装版验证配置持久化与 Key 加密
 - 文档：README「翻译引擎」章节 + Known Issues 更新
+
+---
+
+## 五、S2 交付记录
+
+### 服务端接口
+
+| 接口 | 作用 |
+|---|---|
+| `GET /ollama/models` | 返回已装模型（首页/设置页下拉用） |
+| `GET /config/translate` | 引擎、Base、模型、`has_key`、掩码 Key（**永不含明文**） |
+| `POST /config/translate` | 保存配置；`api_key` 空=不改、`__clear__`=删除 |
+| `POST /config/translate/test` | 发一句 "Hi" 实测连通，返回 `{ok, message, latency_ms}` |
+| `GET /runs/{id}/stats` | 任务结束后读取 Token/成本 |
+
+### 安全
+
+- `runtime/secrets.py`：Windows **DPAPI**（`CryptProtectData`），密文前缀 `enc:v1:`；
+  非 Windows 退化为 `b64v1:` 并明确标记"非加密"。
+- 磁盘只出现密文；接口只回 `has_key` + `sk-****abcd`。
+- **Key 进子进程只走环境变量** `HSR_OPENAI_API_KEY`，命令行参数里绝不出现
+  （有单测 `test_run_uses_cloud_key_via_env_not_argv` 守住）。
+
+### UI
+
+- 首页：语言旁边新增「翻译引擎」（本地 Ollama / 云端 API）；选本地时动态拉
+  `/ollama/models` 填充模型下拉，并恢复上次保存的选择；空列表时提示去设置页重启。
+- 设置页：新增「翻译服务配置」卡片（引擎、API Base、API Key 密码框自带小眼睛、
+  模型名称、测试连接 / 保存配置 / 清除已存 Key）。
+- 任务完成后日志追加：`本次 Tokens: 输入 X / 输出 Y（共 Z），预估 $… ≈ ¥…`。
+
+### 测试
+
+新增 13 条（`test_translate_config_api.py`）：DPAPI 往返与掩码、接口不回明文、
+磁盘无明文、空 Key 保持、清除 Key、非法引擎回落、Key 仅进环境变量、
+本地模型注入、模型列表成功/失败、统计接口 404/正常。
+
+全套 353 通过。

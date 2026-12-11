@@ -83,16 +83,32 @@ class HomePage(QWidget):
         self.lang.setFixedWidth(190)
         opt_row.addWidget(self.lang)
 
-        opt_row.addSpacing(20)
-        opt_row.addWidget(HintText("字幕处理模式", options))
+        opt_row.addSpacing(16)
+        opt_row.addWidget(HintText("翻译引擎", options))
+        self.engine_box = ComboBox(options)
+        self.engine_box.addItem("本地 Ollama", userData="ollama")
+        self.engine_box.addItem("云端 API", userData="openai")
+        self.engine_box.setFixedWidth(130)
+        opt_row.addWidget(self.engine_box)
+
+        self.model_box = ComboBox(options)
+        self.model_box.setFixedWidth(190)
+        self.model_box.setVisible(False)
+        opt_row.addWidget(self.model_box)
+        opt_row.addStretch(1)
+        opt_box.addLayout(opt_row)
+
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(12)
+        mode_row.addWidget(HintText("字幕处理模式", options))
         self.mode_box = ComboBox(options)
         self.mode_box.addItem("AI 擦除背景（最干净）", userData="inpaint")
         self.mode_box.addItem("半透明底板遮盖（快）", userData="semi_transparent")
         self.mode_box.addItem("保留中文，英文加在下方", userData="new_bottom")
         self.mode_box.setFixedWidth(230)
-        opt_row.addWidget(self.mode_box)
-        opt_row.addStretch(1)
-        opt_box.addLayout(opt_row)
+        mode_row.addWidget(self.mode_box)
+        mode_row.addStretch(1)
+        opt_box.addLayout(mode_row)
         opt_box.addWidget(
             HintText("inpaint：LaMa 擦除后重烧（最慢但背景无痕）；"
                      "semi_transparent / new_bottom：跳过擦除，约快 3 倍", options)
@@ -240,7 +256,14 @@ class HomePage(QWidget):
         self.log.append(
             f"提交任务：{Path(self.video_path).name}（{src_lang}→{tgt_lang}，模式 {mode} {detail}）"
         )
-        self.client.submit(self.video_path, overrides=overrides)
+        engine = self.engine_box.currentData() or "ollama"
+        model = self.model_box.currentData() or ""
+        self.client.submit(
+            self.video_path,
+            overrides=overrides,
+            translate_engine=engine,
+            ollama_model=(model or None) if engine == "ollama" else None,
+        )
 
     def _cancel(self) -> None:
         if self.job_id and self.client is not None:
@@ -312,6 +335,9 @@ class HomePage(QWidget):
                     if final is not None:
                         self.log.append(f"最终成片: {final}", level="ok")
                     self.log.append(f"输出目录: {Path(self.run_dir or '').joinpath('output')}")
+                    run_id = Path(self.run_dir).name if self.run_dir else ""
+                    if run_id and self.client is not None:
+                        self.client.fetch(f"/runs/{run_id}/stats", self._on_usage)
                 if ok:
                     InfoBar.success("处理完成", "成片已生成，可点击「打开成片」查看。", duration=5000, parent=self.window())
                 elif state == "failed":
@@ -363,6 +389,74 @@ class HomePage(QWidget):
                 duration=8000,
                 parent=self.window(),
             )
+
+    def _on_usage(self, status: int, payload: dict | None) -> None:
+        """任务结束后展示本次 Token 消耗与预估成本。"""
+        if status != 200 or not isinstance(payload, dict):
+            return
+        usage = payload.get("usage") or {}
+        cost = payload.get("cost") or {}
+        total = usage.get("total_tokens") or 0
+        if not total:
+            return
+        line = (
+            f"本次 Tokens: 输入 {usage.get('prompt_tokens', 0)} / "
+            f"输出 {usage.get('completion_tokens', 0)}（共 {total}）"
+        )
+        if cost.get("known"):
+            line += f"，预估 ${cost.get('usd', 0):.4f} ≈ ¥{cost.get('cny', 0):.4f}（{cost.get('model')}）"
+        else:
+            line += f"；{cost.get('model') or '本地模型'} 不计费"
+        self.log.append(line, level="ok")
+
+    # ------------------------------------------------------------------ 翻译引擎
+
+    def load_translate_config(self) -> None:
+        if self.client is not None:
+            self.client.fetch("/config/translate", self._on_translate_cfg)
+
+    def _on_translate_cfg(self, status: int, payload: dict | None) -> None:
+        if status != 200 or not isinstance(payload, dict):
+            return
+        engine = payload.get("engine") or "ollama"
+        self._preferred_model = payload.get("ollama_model") or ""
+        index = self.engine_box.findData(engine)
+        if index >= 0:
+            self.engine_box.setCurrentIndex(index)
+        self._on_engine_changed()
+
+    def _on_engine_changed(self, _index: int = 0) -> None:
+        engine = self.engine_box.currentData()
+        self.model_box.setVisible(engine == "ollama")
+        if engine == "ollama":
+            self._load_models()
+
+    def _load_models(self) -> None:
+        """本地模型列表来自后端的 /ollama/models（读 ollama list）。"""
+        if self.client is None:
+            return
+        self.client.fetch("/ollama/models", self._on_models)
+
+    def _on_models(self, status: int, payload: dict | None) -> None:
+        self.model_box.clear()
+        preferred = getattr(self, "_preferred_model", "")
+        if status != 200 or not isinstance(payload, dict):
+            self.model_box.addItem("（读取失败）", userData="")
+            return
+        models = payload.get("models") or []
+        if not models:
+            self.model_box.addItem("（没有可用模型）", userData="")
+            self.model_box.setToolTip(
+                "Ollama 在运行但读不到模型：到「设置 → 系统状态」点「重启本地 Ollama（带模型目录）」"
+            )
+            return
+        for name in models:
+            self.model_box.addItem(name, userData=name)
+        if preferred:
+            pos = self.model_box.findData(preferred)
+            if pos >= 0:
+                self.model_box.setCurrentIndex(pos)
+        self.model_box.setToolTip("")
 
     # ------------------------------------------------------------------ 翻译告警
 

@@ -139,6 +139,19 @@ hsr run -i x.mp4 --set burnin.mode=semi_transparent
 首页会弹出**持久黄色警告条**「翻译服务异常 · 当前为未翻译直出模式」，
 提示检查 Ollama 与模型。设置页同时显示数据目录，换目录后历史为空一看便知。
 
+
+### 翻译引擎自定义
+
+首页「翻译引擎」可选 **本地 Ollama** 或 **云端 API**：
+
+- 本地：模型下拉来自 `/ollama/models`（即 `ollama list`），可直接切换 3b/7b；
+- 云端：在「设置 → 通用设置 → 翻译服务配置」填 API Base、API Key、模型名，
+  支持 OpenAI / 通义千问兼容模式 / DeepSeek / vLLM 等一切 OpenAI 协议服务；
+- **API Key 用 Windows DPAPI 加密后落盘**（仅当前用户可解），界面只显示 `sk-****abcd`；
+- 「测试连接」会真发一句 "Hi"，成功弹绿条、失败弹红条并显示原因。
+
+任务完成后日志会显示本次 Token 消耗与预估费用（本地模型标注"不计费"）。
+
 ### 双向翻译
 
 首页「语言」下拉框可选：

@@ -13,6 +13,8 @@ import os
 import shutil
 import sys
 import threading
+
+from ..runtime import userconfig
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
@@ -21,7 +23,17 @@ from .history import scan_runs
 from .jobs import Job, JobManager
 from .progress import ProgressTracker
 from .ws import Broadcaster, make_ws_router
-from .schemas import HealthOut, HistoryOut, JobListOut, JobOut, ReburnRequest, RunRequest
+from .schemas import (
+    HealthOut,
+    HistoryOut,
+    JobListOut,
+    JobOut,
+    OllamaModelsOut,
+    ReburnRequest,
+    RunRequest,
+    TranslateConfigIn,
+    TranslateConfigOut,
+)
 
 __all__ = ["create_app", "project_root", "default_runs_root", "job_to_dto"]
 
@@ -137,6 +149,107 @@ def create_app(
             allow_methods=["*"],
             allow_headers=["*"],
         )
+
+    def _translate_plan(engine: str | None, ollama_model: str | None) -> tuple[list[str], dict[str, str]]:
+        """把"用哪个引擎"翻译成 CLI overrides + 子进程环境。
+
+        云端 Key **只进环境变量**：命令行会被进程列表看到，且会写进日志。
+        """
+        saved_engine = userconfig.engine()
+        use = (engine or saved_engine or "ollama").strip()
+        overrides: list[str] = []
+        env: dict[str, str] = {}
+
+        if use == "openai":
+            key = userconfig.translate_api_key()
+            base = userconfig.api_base()
+            model = userconfig.api_model()
+            overrides += [
+                "translate.backend=openai_compat",
+                f"translate.openai_compat.endpoint={base}",
+                f"translate.openai_compat.model={model}",
+            ]
+            if key:
+                env["HSR_OPENAI_API_KEY"] = key
+        else:
+            overrides.append("translate.backend=ollama")
+            chosen = (ollama_model or userconfig.ollama_model() or "").strip()
+            if chosen:
+                overrides.append(f"translate.ollama.model={chosen}")
+        return overrides, env
+
+    @app.get("/ollama/models", response_model=OllamaModelsOut)
+    def ollama_models() -> OllamaModelsOut:
+        status = _ollama_status(timeout=3.0)
+        if not status["ok"]:
+            return OllamaModelsOut(ok=False, error="Ollama 未运行，请在设置页点「重启本地 Ollama」")
+        return OllamaModelsOut(ok=True, models=list(status["models"]))
+
+    @app.get("/config/translate", response_model=TranslateConfigOut)
+    def get_translate_config() -> TranslateConfigOut:
+        return TranslateConfigOut(**userconfig.get_translate())
+
+    @app.post("/config/translate", response_model=TranslateConfigOut)
+    def set_translate_config(req: TranslateConfigIn) -> TranslateConfigOut:
+        return TranslateConfigOut(**userconfig.save_translate(req.model_dump(exclude_none=True)))
+
+    @app.post("/config/translate/test")
+    def test_translate_config(req: TranslateConfigIn) -> dict:
+        """发一句 "Hi" 实测连通性；不影响已保存配置。"""
+        import time as _time
+
+        from ..backends.translate.base import TranslateItem
+
+        engine = (req.engine or userconfig.engine() or "ollama").strip()
+        started = _time.perf_counter()
+        try:
+            if engine == "openai":
+                from ..backends.translate.openai_compat import OpenAICompatBackend
+                from ..config import OpenAICompatCfg
+
+                key = (req.api_key or "").strip() or userconfig.translate_api_key()
+                if not key:
+                    return {"ok": False, "message": "未填写 API Key", "latency_ms": 0}
+                backend = OpenAICompatBackend(
+                    cfg=OpenAICompatCfg(
+                        endpoint=(req.api_base or userconfig.api_base()),
+                        model=(req.model or userconfig.api_model()),
+                        api_key=key,
+                    ),
+                    timeout_s=20,
+                    target_lang="zh",
+                )
+            else:
+                from ..backends.translate.ollama import OllamaBackend
+                from ..config import load_config
+
+                cfg = load_config(None).translate
+                backend = OllamaBackend(
+                    cfg=cfg.ollama,
+                    model_override=(req.ollama_model or userconfig.ollama_model() or None),
+                    timeout_s=30,
+                    target_lang="zh",
+                )
+
+            out = backend.translate([TranslateItem("s0001", "Hello")])
+            elapsed = int((_time.perf_counter() - started) * 1000)
+            if not out or not str(out[0]).strip():
+                return {"ok": False, "message": "服务返回空结果", "latency_ms": elapsed}
+            return {"ok": True, "message": f"连接成功：{str(out[0])[:40]}", "latency_ms": elapsed}
+        except Exception as exc:  # noqa: BLE001
+            elapsed = int((_time.perf_counter() - started) * 1000)
+            return {"ok": False, "message": str(exc)[:400], "latency_ms": elapsed}
+
+    @app.get("/runs/{run_id}/stats")
+    def run_stats(run_id: str) -> dict:
+        run_dir = app.state.runs_root / run_id
+        if not run_dir.is_dir():
+            raise HTTPException(status_code=404, detail="run not found")
+        stats = run_dir / "stages" / "s70_translate" / "translate" / "translate_stats.json"
+        if not stats.is_file():
+            raise HTTPException(status_code=404, detail="该任务还没有翻译统计")
+        import json as _json_mod
+        return _json_mod.loads(stats.read_text(encoding="utf-8"))
 
     @app.get("/health", response_model=HealthOut)
     def health() -> HealthOut:
@@ -417,8 +530,11 @@ def create_app(
     @app.post("/run", response_model=JobOut, status_code=202)
     def start_run(req: RunRequest) -> JobOut:
         mgr = _jobs()
+        engine_overrides, env = _translate_plan(req.translate_engine, req.ollama_model)
+        # 请求里显式给的 overrides 优先级最高（例如 burnin.mode）
+        overrides = engine_overrides + list(req.overrides)
         try:
-            job = mgr.submit(req.video_path, run_dir=req.run_dir, overrides=req.overrides)
+            job = mgr.submit(req.video_path, run_dir=req.run_dir, overrides=overrides, env_extra=env)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return job_to_dto(job, mgr)

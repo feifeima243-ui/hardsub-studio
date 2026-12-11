@@ -39,6 +39,8 @@ class Job:
     run_dir: Path
     overrides: list[str] = field(default_factory=list)
     extra_args: list[str] = field(default_factory=list)
+    # 仅注入子进程环境（例如云端 API Key），不进命令行、不落盘
+    env_extra: dict[str, str] = field(default_factory=dict)
     seq: int = 0
     state: JobState = "queued"
     created_at: float = field(default_factory=time.time)
@@ -128,6 +130,7 @@ class JobManager:
         run_dir: str | Path | None = None,
         overrides: list[str] | None = None,
         extra_args: list[str] | None = None,
+        env_extra: dict[str, str] | None = None,
     ) -> Job:
         video = Path(video_path).expanduser()
         if not video.is_file():
@@ -152,6 +155,7 @@ class JobManager:
                 run_dir=target,
                 overrides=list(overrides or []),
                 extra_args=list(extra_args or []),
+                env_extra=dict(env_extra or {}),
                 seq=self._seq,
             )
             self._jobs[job.job_id] = job
@@ -253,6 +257,8 @@ class JobManager:
                 job.finished_at = time.time()
             return
 
+        if job.env_extra:
+            env = {**env, **job.env_extra}
         proc = subprocess.Popen(
             argv,
             cwd=self._cwd,

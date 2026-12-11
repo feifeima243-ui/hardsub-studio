@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize
+from PySide6.QtCore import QSize, QTimer
 from PySide6.QtWidgets import QApplication
 from qfluentwidgets import (
     FluentIcon as FIF,
@@ -31,6 +31,8 @@ class MainWindow(FluentWindow):
 
         self._init_navigation()
         self._init_window()
+        # 首页下拉框初始化（异步，不阻塞启动）
+        QTimer.singleShot(0, self.sync_translate_config)
         self.client.start()
 
     # ------------------------------------------------------------------ 构建
@@ -74,6 +76,10 @@ class MainWindow(FluentWindow):
         self.navigationInterface.expand(useAni=False)
 
     # ------------------------------------------------------------------ 导航
+
+    def sync_translate_config(self) -> None:
+        """启动时把已保存的翻译引擎/模型同步到首页下拉框。"""
+        self.home_page.load_translate_config()
 
     def clear_translate_banner(self) -> None:
         """把"环境已恢复"的通知转给首页，撤掉过期的翻译告警。"""

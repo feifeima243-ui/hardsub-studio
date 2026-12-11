@@ -92,6 +92,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--screenshot", default=None, help="渲染一帧到 PNG 后退出（CI/自检用）")
     parser.add_argument("--demo", action="store_true", help="填入一份演示状态（截图用）")
     parser.add_argument("--demo-kind", default="running", choices=["running", "ready"])
+    parser.add_argument("--settings-tab", default=None, choices=["status", "general", "about"],
+                        help="设置页二级导航（截图用）")
     parser.add_argument("--page", default="home", choices=["home", "history", "settings"],
                         help="截图前切到哪个页面")
     args = parser.parse_args(argv)
@@ -124,6 +126,9 @@ def main(argv: list[str] | None = None) -> int:
     window = MainWindow(api_base=args.api)
     if args.page != "home":
         window.switch_to(args.page)   # 先定初始页，再 show，避免重排导致侧栏折叠
+    if args.settings_tab:
+        tab = {"status": 0, "general": 1, "about": 2}[args.settings_tab]
+        window.settings_page.nav.setCurrentRow(tab)
     window.show()
     # 某些 DPI/尺寸组合下 FluentWindow 会在 show 时把侧边栏折回去，
     # 这里在 show 之后再强制展开一次（幂等，无动画避免闪）。

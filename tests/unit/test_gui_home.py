@@ -40,12 +40,20 @@ class FakeClient(QObject):
         super().__init__()
         self.submitted_paths: list[str] = []
         self.cancelled: list[str] = []
+        self.fetched: list[str] = []
+        self.fetch_calls: dict = {}
 
-    def submit(self, path: str, overrides=None) -> None:
+    def submit(self, path: str, overrides=None, translate_engine=None, ollama_model=None) -> None:
         self.submitted_paths.append(path)
+        self.last_engine = translate_engine
+        self.last_model = ollama_model
 
     def cancel(self, job_id: str) -> None:
         self.cancelled.append(job_id)
+
+    def fetch(self, path, on_done):
+        self.fetched.append(path)
+        self.fetch_calls[path] = on_done
 
 
 @pytest.fixture()

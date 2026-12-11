@@ -61,6 +61,33 @@ class RunRequest(BaseModel):
     video_path: str
     run_dir: str | None = None
     overrides: list[str] = Field(default_factory=list)
+    translate_engine: str | None = None      # ollama | openai（覆盖已保存配置）
+    ollama_model: str | None = None           # 首页选择的本地模型
+
+
+class TranslateConfigIn(BaseModel):
+    engine: str | None = None
+    ollama_model: str | None = None
+    api_base: str | None = None
+    model: str | None = None
+    api_key: str | None = None                # 空 / 缺省 = 保持不变；"__clear__" = 删除
+
+
+class TranslateConfigOut(BaseModel):
+    engine: str
+    ollama_model: str = ""
+    api_base: str = ""
+    model: str = ""
+    has_key: bool = False
+    api_key_masked: str = ""
+    secure_storage: bool = True
+    usd_cny: float = 7.2
+
+
+class OllamaModelsOut(BaseModel):
+    ok: bool
+    models: list[str] = Field(default_factory=list)
+    error: str = ""
 
 
 class JobOut(BaseModel):

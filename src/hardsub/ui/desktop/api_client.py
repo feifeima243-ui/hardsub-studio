@@ -96,7 +96,14 @@ class BackendClient(QObject):
 
     # ------------------------------------------------------------------ 请求
 
-    def submit(self, video_path: str, *, overrides: list[str] | None = None) -> None:
+    def submit(
+        self,
+        video_path: str,
+        *,
+        overrides: list[str] | None = None,
+        translate_engine: str | None = None,
+        ollama_model: str | None = None,
+    ) -> None:
         self._spawn(self._submit(video_path, overrides or []))
 
     async def _submit(self, video_path: str, overrides: list[str]) -> None:
@@ -104,7 +111,12 @@ class BackendClient(QObject):
             async with httpx.AsyncClient(timeout=20) as client:
                 resp = await client.post(
                     f"{self.api_base}/run",
-                    json={"video_path": video_path, "overrides": overrides},
+                    json={
+                        "video_path": video_path,
+                        "overrides": overrides,
+                        "translate_engine": translate_engine,
+                        "ollama_model": ollama_model,
+                    },
                 )
             if resp.status_code >= 400:
                 self.failed.emit(f"提交失败 {resp.status_code}: {resp.text[:200]}")
