@@ -232,6 +232,31 @@ POST /ollama/restart -> ok=True models=qwen2.5:3b-instruct,qwen2.5:7b-instruct
 **措施**：这类补丁脚本一律 `assert old in s`（并 `assert new not in s` 防重复），
 失败就抛错而不是继续——和 CONTRIBUTING 里那条"改代码必须有断言"是同一件事。
 
+
+## 一点十二、v1.1.0：翻译引擎自定义（收官）
+
+**新增能力**
+
+- 云端 API（OpenAI 兼容）：`api_base / api_key / model` 可配，401/429/5xx 错误分型；
+- 本地 Ollama：模型可在界面切换（`/ollama/models`）；
+- Token 统计与成本预估：`translate_stats.json` + 日志 + **历史记录表格新列「Tokens / 成本」**；
+- API Key 走 **Windows DPAPI** 加密落盘，接口只回 `sk-****abcd`；
+- 设置页「翻译服务配置」卡片：测试连接 / 保存 / 清除 Key。
+
+**待办状态更新**
+
+| 项 | 状态 |
+|---|---|
+| 用量显示到历史记录 | ✅ 已完成（v1.1.0） |
+| 云端 API 接入 | ✅ 已完成 |
+| 本地模型切换 | ✅ 已完成 |
+| 批量队列（输入目录） | ⬜ 未开始 |
+| `ass_libass` 修复 | ⬜ 未开始（Windows 上不可用，仍走 pil_raster） |
+| 擦除残留（约 4/19 段） | ⬜ 模型能力边界，未解决 |
+| 术语表无法纠正"译错" | ⬜ 未解决（`garnet→红宝石`） |
+
+**版本号**：1.0.0 → **1.1.0**（重量级功能：自定义翻译引擎）。
+
 ## 二、工程教训（八轮排雷）
 
 ### 教训 1：执行了 ≠ 生效了

@@ -7,7 +7,14 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QCursor
-from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QTableWidgetItem, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QHBoxLayout,
+    QHeaderView,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
 from ..style import PAGE_MARGIN_H, PAGE_MARGIN_V, PAGE_SPACING
 from ..widgets.typography import HintText, PageTitle
 from qfluentwidgets import (
@@ -26,6 +33,17 @@ STATUS_COLOR = {
     "incomplete": QColor("#D9822B"),
     "running": QColor("#2B5CE6"),
 }
+
+
+def _usage_text(run: dict) -> str:
+    """Tokens / 成本：本地模型显示"免费"，云端显示人民币估算。"""
+    total = run.get("usage_total_tokens")
+    if not isinstance(total, (int, float)) or total <= 0:
+        return "-"
+    if run.get("cost_known"):
+        cny = run.get("cost_cny") or 0.0
+        return f"{int(total):,} · ¥{cny:.4f}"
+    return f"{int(total):,} · 免费"
 
 
 def _short_time(value: str | None) -> str:
@@ -60,19 +78,28 @@ class HistoryPage(QWidget):
         layout.addWidget(self.hint)
 
         self.table = TableWidget(self)
-        self.table.setColumnCount(6)
-        self.table.setHorizontalHeaderLabels(["时间", "视频", "状态", "耗时", "CER", "漏擦率"])
+        self.table.setColumnCount(7)
+        self.table.setHorizontalHeaderLabels(
+            ["时间", "视频", "状态", "耗时", "CER", "漏擦率", "Tokens / 成本"]
+        )
         self.table.verticalHeader().hide()
         self.table.setBorderVisible(True)
         self.table.setBorderRadius(8)
-        self.table.horizontalHeader().setStretchLastSection(True)
+        # 最后一列不要被拉伸挤压，否则表头 "Tokens / 成本" 会被裁掉；
+        # 让"视频"列吃剩余宽度。
+        self.table.horizontalHeader().setStretchLastSection(False)
+        self.table.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.Stretch
+        )
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setColumnWidth(0, 130)
-        self.table.setColumnWidth(1, 300)
+        self.table.setColumnWidth(1, 260)
         self.table.setColumnWidth(2, 90)
         self.table.setColumnWidth(3, 90)
         self.table.setColumnWidth(4, 90)
+        self.table.setColumnWidth(5, 90)
+        self.table.setColumnWidth(6, 150)   # "4,932 · ¥0.0023" 需要更宽
         self.table.verticalHeader().setDefaultSectionSize(42)   # 行高拉开，别挤在一起
         header_font = self.table.horizontalHeader().font()
         header_font.setBold(True)
@@ -126,11 +153,14 @@ class HistoryPage(QWidget):
                 f"{elapsed:.0f}s" if isinstance(elapsed, (int, float)) else "-",
                 f"{cer * 100:.1f}%" if isinstance(cer, (int, float)) else "-",
                 f"{residual * 100:.0f}%" if isinstance(residual, (int, float)) else "-",
+                _usage_text(run),
             ]
             for col, text in enumerate(cells):
                 item = QTableWidgetItem(str(text))
                 if col == 2:
                     item.setForeground(STATUS_COLOR.get(status, QColor("gray")))
+                elif col == 6:
+                    item.setForeground(QColor("#5B6B7B") if run.get("usage_total_tokens") else QColor("gray"))
                 elif col == 4 and isinstance(cer, (int, float)):
                     item.setForeground(QColor("#2FA84F") if qc.get("passed") else QColor("#D9822B"))
                 self.table.setItem(row, col, item)

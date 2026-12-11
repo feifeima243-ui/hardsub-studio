@@ -35,6 +35,14 @@ class RunSummary(BaseModel):
     qc: QcSummary | None = None
     # 逻辑名 → 相对 run 目录的路径（仅包含实际存在的产物）
     artifacts: dict[str, str] = Field(default_factory=dict)
+    # 翻译用量（来自 translate_stats.json；老任务没有则为空）
+    usage_total_tokens: int | None = None
+    usage_prompt_tokens: int | None = None
+    usage_completion_tokens: int | None = None
+    cost_usd: float | None = None
+    cost_cny: float | None = None
+    cost_model: str | None = None
+    cost_known: bool = False
 
 
 class HistoryOut(BaseModel):

@@ -70,6 +70,24 @@ def _qc_summary(run_dir: Path) -> QcSummary | None:
     )
 
 
+def _usage_summary(run_dir: Path) -> dict:
+    """读取 s70 的 translate_stats.json；没有就返回空 dict。"""
+    data = _read_json(run_dir / "stages" / "s70_translate" / "translate" / "translate_stats.json")
+    if not data:
+        return {}
+    usage = data.get("usage") or {}
+    cost = data.get("cost") or {}
+    return {
+        "usage_total_tokens": usage.get("total_tokens"),
+        "usage_prompt_tokens": usage.get("prompt_tokens"),
+        "usage_completion_tokens": usage.get("completion_tokens"),
+        "cost_usd": cost.get("usd"),
+        "cost_cny": cost.get("cny"),
+        "cost_model": cost.get("model"),
+        "cost_known": bool(cost.get("known")),
+    }
+
+
 def _artifacts(run_dir: Path) -> dict[str, str]:
     found: dict[str, str] = {}
     for name, rel in ARTIFACT_PATHS.items():
@@ -120,6 +138,7 @@ def summarize_run(run_dir: Path) -> RunSummary:
         stages_total=STAGES_TOTAL,
         qc=_qc_summary(run_dir),
         artifacts=_artifacts(run_dir),
+        **_usage_summary(run_dir),
     )
 
 

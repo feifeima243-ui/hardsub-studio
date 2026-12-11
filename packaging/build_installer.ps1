@@ -1,4 +1,4 @@
-# 编译安装包：dist → packaging\output\hardsub-studio-setup-v1.0.0.exe
+# 编译安装包：dist → packaging\output\hardsub-studio-setup-v1.1.0.exe
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_installer.ps1
 #   ... -File packaging\build_installer.ps1 -SkipBuild     # 复用现有 dist
@@ -7,7 +7,7 @@
 
 param(
     [switch]$SkipBuild,
-    [string]$Version = "1.0.0"
+    [string]$Version = "1.1.0"
 )
 
 $ErrorActionPreference = "Stop"

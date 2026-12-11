@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hardsub-studio"
-version = "1.0.0"
+version = "1.1.0"
 description = "Local & free hard-subtitle pipeline: OCR -> erase -> translate (zh->en) -> re-burn with style cloning"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"

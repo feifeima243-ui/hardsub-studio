@@ -479,8 +479,10 @@ class HomePage(QWidget):
         self._translate_bar = InfoBar.warning(
             "翻译服务异常 · 当前为未翻译直出模式",
             "Ollama 不可用或模型未加载，成片会保留原文字幕。\n"
-            "请到「设置 → 系统状态」确认模型是否就绪；"
-            "若显示「已连接但读不到模型」，点「重启本地 Ollama」即可。",
+            "请到「设置 → 系统状态」确认模型是否就绪；若显示「已连接但读不到模型」，"
+            "点「重启本地 Ollama」即可。\n"
+            "若暂时不想折腾本地模型，也可以在「设置 → 通用设置 → 翻译服务配置」"
+            "切换为云端 API 引擎（填好 Base / Key / 模型即可）。",
             duration=-1,          # 不自动消失，但要能被"环境恢复"或"新任务"清掉
             position=InfoBarPosition.TOP_RIGHT,
             parent=self.window(),

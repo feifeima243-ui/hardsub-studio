@@ -270,7 +270,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build.ps1
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build_installer.ps1
-# 产物：packaging\output\hardsub-studio-setup-v1.0.0.exe  （约 1.1 GB，含 CUDA 运行库）
+# 产物：packaging\output\hardsub-studio-setup-v1.1.0.exe  （约 1.1 GB，含 CUDA 运行库）
 ```
 
 安装后：

@@ -1,4 +1,4 @@
-; 硬字幕工坊 v1.0.0 安装包（Inno Setup 6）
+; 硬字幕工坊 v1.1.0 安装包（Inno Setup 6）
 ; 编译：packaging\build_installer.ps1  或  ISCC.exe packaging\installer.iss
 ;
 ; 约定：
@@ -7,7 +7,7 @@
 ;   * 卸载时清理安装目录遗留的 runs/logs，但**绝不删除** %LOCALAPPDATA% 下的用户数据。
 
 #define AppName "硬字幕工坊"
-#define AppVersion "1.0.0"
+#define AppVersion "1.1.0"
 #define AppExe "hardsub-studio.exe"
 
 [Setup]
