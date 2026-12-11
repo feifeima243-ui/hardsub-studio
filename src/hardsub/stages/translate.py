@@ -17,6 +17,7 @@ from pathlib import Path
 
 from ..backends.translate import TranslateItem, TranslationCache, chunk_items, context_for, glossary_hash
 from ..backends.translate.quality import check_alignment
+from ..backends.translate.base import TokenUsage, estimate_cost
 from ..backends.translate.registry import build_chain, load_glossary
 from ..config import AppConfig
 from ..contracts.media import VideoMeta
@@ -95,6 +96,7 @@ class TranslateStage(Stage):
                 missing.append(i)
 
         chain = build_chain(tcfg, glossary=glossary)
+        backend = None
         used_backend = "cache-only"
         failures: list[str] = []
         elapsed = 0.0
@@ -215,8 +217,41 @@ class TranslateStage(Stage):
             ctx.path("subs/tgt.srt"),
         )
 
+        # ---- Token 统计与成本预估（云端按 usage，Ollama 按 prompt_eval_count/eval_count）
+        usage = getattr(backend, "usage", None)
+        usage_obj = usage if usage is not None else TokenUsage()
+        model_used = (
+            tcfg.ollama.model if used_backend == "ollama"
+            else tcfg.openai_compat.model if used_backend == "openai_compat"
+            else used_backend
+        )
+        cost = estimate_cost(model_used, usage_obj)
+        stats_payload = {
+            "backend": used_backend,
+            "model": model_used,
+            "usage": usage_obj.to_dict(),
+            "cost": cost,
+        }
+        stp = ctx.write_json("translate/translate_stats.json", stats_payload)
+        if usage_obj.total_tokens:
+            if cost["known"]:
+                ctx.log(
+                    f"[统计] Tokens 输入 {usage_obj.prompt_tokens} / 输出 {usage_obj.completion_tokens}"
+                    f"（共 {usage_obj.total_tokens}），预估 ${cost['usd']:.4f} ≈ ¥{cost['cny']:.4f}"
+                )
+            else:
+                ctx.log(
+                    f"[统计] Tokens 输入 {usage_obj.prompt_tokens} / 输出 {usage_obj.completion_tokens}"
+                    f"（共 {usage_obj.total_tokens}）；本地模型不计费"
+                )
+        else:
+            ctx.log("[统计] 本次没有产生 token 消耗（全部命中缓存或未调用模型）")
+
         report = {
             "backend": used_backend,
+            "usage": usage_obj.to_dict(),
+            "cost": cost,
+            "stats": str(stp),
             "model": tcfg.ollama.model,
             "target": tcfg.target_lang,
             "n_segments": len(items),

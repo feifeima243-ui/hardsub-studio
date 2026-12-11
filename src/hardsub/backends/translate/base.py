@@ -164,6 +164,74 @@ class TranslationCache:
         return self.hits / total if total else 0.0
 
 
+# --------------------------------------------------------------------------- Token 统计与成本
+
+
+@dataclass
+class TokenUsage:
+    """一次（或累计）翻译的 token 消耗。"""
+
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    requests: int = 0
+
+    @property
+    def total_tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+    def add(self, prompt: int | None, completion: int | None) -> None:
+        self.prompt_tokens += int(prompt or 0)
+        self.completion_tokens += int(completion or 0)
+        self.requests += 1
+
+    def to_dict(self) -> dict:
+        return {
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+            "total_tokens": self.total_tokens,
+            "requests": self.requests,
+        }
+
+
+# 每 100 万 token 的美元单价（input, output）。本地模型不计费。
+# 数值为公开报价的近似值，仅用于给用户一个量级参考，不作为账单依据。
+PRICING: dict[str, tuple[float, float]] = {
+    "gpt-4o-mini": (0.15, 0.60),
+    "gpt-4o": (2.50, 10.00),
+    "gpt-4.1-mini": (0.40, 1.60),
+    "qwen-max": (1.60, 6.40),
+    "qwen-plus": (0.40, 1.20),
+    "qwen-turbo": (0.05, 0.20),
+    "deepseek-chat": (0.27, 1.10),
+    "deepseek-reasoner": (0.55, 2.19),
+}
+
+USD_TO_CNY = 7.2
+
+
+def estimate_cost(model: str, usage: TokenUsage, *, usd_cny: float = USD_TO_CNY) -> dict:
+    """按模型名查表估算费用；查不到时返回 0 并标记 unknown。"""
+    name = (model or "").lower()
+    rates = next((r for key, r in PRICING.items() if key in name), None)
+    if rates is None:
+        return {
+            "model": model,
+            "known": False,
+            "usd": 0.0,
+            "cny": 0.0,
+            "rate_usd_per_1m": None,
+        }
+    in_rate, out_rate = rates
+    usd = usage.prompt_tokens / 1e6 * in_rate + usage.completion_tokens / 1e6 * out_rate
+    return {
+        "model": model,
+        "known": True,
+        "usd": round(usd, 6),
+        "cny": round(usd * usd_cny, 4),
+        "rate_usd_per_1m": {"input": in_rate, "output": out_rate},
+    }
+
+
 def glossary_hash(glossary: dict[str, str] | None) -> str:
     if not glossary:
         return ""

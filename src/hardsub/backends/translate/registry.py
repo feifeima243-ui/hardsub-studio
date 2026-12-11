@@ -11,6 +11,7 @@ from ...errors import HsrError
 from .argos import ArgosBackend, ArgosUnavailable
 from .base import TranslateBackend, TranslateItem
 from .ollama import OllamaBackend
+from .openai_compat import OpenAICompatBackend, OpenAICompatError
 from .passthrough import PassthroughBackend
 
 
@@ -38,6 +39,14 @@ def build_translate(cfg: TranslateCfg, *, glossary: dict[str, str] | None = None
             max_chars=cfg.max_chars_per_line or None,
             glossary=glossary,
         )
+    if cfg.backend == "openai_compat":
+        return OpenAICompatBackend(
+            cfg=cfg.openai_compat,
+            target_lang=cfg.target_lang,
+            timeout_s=cfg.timeout_s,
+            max_chars=cfg.max_chars_per_line or None,
+            glossary=glossary,
+        )
     if cfg.backend == "argos":
         return ArgosBackend(
             from_code=cfg.source_lang, to_code=cfg.target_lang,
@@ -47,7 +56,7 @@ def build_translate(cfg: TranslateCfg, *, glossary: dict[str, str] | None = None
         return PassthroughBackend()
     raise TranslateUnavailable(
         f"翻译后端 {cfg.backend!r} 尚未实现。M4 已实现: ollama, argos, passthrough；"
-        "argos / openai_compat / manual 在后续补。"
+        "已实现: ollama / openai_compat / argos / passthrough。"
     )
 
 
@@ -65,6 +74,7 @@ def build_chain(cfg: TranslateCfg, *, glossary: dict[str, str] | None = None) ->
 
 
 __all__ = [
+    "OpenAICompatBackend",
     "TranslateBackend",
     "TranslateItem",
     "TranslateUnavailable",

@@ -14,12 +14,12 @@ import json
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ...config import OllamaCfg
 from ...errors import HsrError
 from ...runtime.resource import ollama_release
-from .base import TranslateItem, clamp_translation, tidy_spacing
+from .base import TokenUsage, TranslateItem, clamp_translation, tidy_spacing
 from .prompt import build_user_prompt, parse_numbered_reply, system_prompt_for
 
 
@@ -31,6 +31,8 @@ class OllamaUnavailable(HsrError):
 class OllamaBackend:
     cfg: OllamaCfg
     target_lang: str = "en"        # 决定 system prompt（zh / en）
+    model_override: str | None = None   # 界面选中的模型；为空则用配置里的
+    usage: TokenUsage = field(default_factory=TokenUsage)
     timeout_s: int = 120
     max_chars: int | None = None
     glossary: dict[str, str] | None = None
@@ -71,6 +73,11 @@ class OllamaBackend:
                 return False, f"模型 {want} 未下载；已装: {sorted(names)[:5]}"
         return True, f"ok ({want})"
 
+    @property
+    def model(self) -> str:
+        """实际使用的模型名：界面选择 > 配置默认。"""
+        return self.model_override or self.cfg.model
+
     # ------------------------------------------------------------------ translate
 
     def translate(self, items: list[TranslateItem], *, context: list[str] | None = None) -> list[str]:
@@ -80,7 +87,7 @@ class OllamaBackend:
             target_lang=target,
         )
         payload = {
-            "model": self.cfg.model,
+            "model": self.model,
             "stream": False,
             "options": {"temperature": self.cfg.temperature, "num_ctx": self.cfg.num_ctx},
             "messages": [
@@ -93,6 +100,8 @@ class OllamaBackend:
             t0 = time.perf_counter()
             try:
                 resp = self._post("/api/chat", payload)
+                # Ollama 用 prompt_eval_count / eval_count 表示 token 数
+                self.usage.add(resp.get("prompt_eval_count"), resp.get("eval_count"))
                 content = (resp.get("message") or {}).get("content", "")
                 parsed = parse_numbered_reply(content, len(items))
                 if parsed is None:
@@ -121,4 +130,4 @@ class OllamaBackend:
 
         Ollama 默认 keep_alive=5m，不显式卸载的话 LaMa 起跑时很可能 OOM。
         """
-        self.unloaded = ollama_release(self.cfg.endpoint, self.cfg.model)
+        self.unloaded = ollama_release(self.cfg.endpoint, self.model)
