@@ -1,6 +1,6 @@
 # v1.2 方案：整体优化 + yt-dlp 下载模块
 
-> 状态：已确认 · **步骤 1、2、3 已完成**（历史/设置容错、WS 可观测性、产物契约校验）· 其余待做
+> 状态：已确认 · **步骤 1、2、3、4 已完成**（容错、WS、契约校验、下载后端）· 其余待做
 
 ---
 
@@ -156,6 +156,14 @@ def download_video(url, dest_dir, *, max_height=1080, cookies_browser=None,
    检查 `output/`；确认识别、擦除、翻译、烧录、质检全部跑通。
 
 ---
+
+
+### 打包注意（yt-dlp）
+
+- yt-dlp 的 extractor 大量是**懒加载**的（`yt_dlp.extractor.lazy_extractors`），
+  PyInstaller 静态分析抓不全 → 打包 spec 必须加 `collect_submodules("yt_dlp")`；
+- 依赖固定在 `pyproject.toml` 与 `requirements/base.in`（`yt-dlp==2026.12.12`）；
+- 本步不打包，等主线二-3 一起处理 spec 与安装版验证。
 
 ## 风险表
 
