@@ -83,6 +83,7 @@ for name in ("configs/default.yaml", "configs/glossary.yaml"):
 hiddenimports = (
     collect_submodules("uvicorn")          # loops / protocols / lifespan 都是动态导入
     + collect_submodules("hardsub")
+    + collect_submodules("yt_dlp")         # v1.2：extractor 大量懒加载（lazy_extractors），不 collect 会 ImportError
     + [
         "websockets",
         "websockets.legacy",

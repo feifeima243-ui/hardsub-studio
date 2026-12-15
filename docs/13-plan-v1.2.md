@@ -1,6 +1,6 @@
 # v1.2 方案：整体优化 + yt-dlp 下载模块
 
-> 状态：已确认 · **步骤 1~5 已完成**（容错、WS、契约校验、下载后端、下载服务端）· 其余待做
+> 状态：已确认 · **步骤 1~6 已完成**（含 GUI 下载入口与打包 spec）· 其余待做
 
 ---
 
@@ -164,6 +164,15 @@ def download_video(url, dest_dir, *, max_height=1080, cookies_browser=None,
   PyInstaller 静态分析抓不全 → 打包 spec 必须加 `collect_submodules("yt_dlp")`；
 - 依赖固定在 `pyproject.toml` 与 `requirements/base.in`（`yt-dlp==2026.12.12`）；
 - 本步不打包，等主线二-3 一起处理 spec 与安装版验证。
+
+
+### 主线二-3 验证记录（2026-12-15）
+
+- spec 已加入 `collect_submodules("yt_dlp")`；
+- 打包体积：dist 2,166 → **2,172 MB**；安装包 1,103 → **1,109 MB**（+6 MB，低于预估的 +15~20 MB，因 yt_dlp 源码压缩进 PYZ）；
+- 安装版实测（`--serve`，真实公开直链 MP4 `https://www.w3schools.com/html/mov_bbb.mp4`）：
+  `POST /download` → done，`downloaded_path=E:\hardsub-studio\downloads\mov_bbb.mp4`（788,493 字节，与 Content-Length 一致）；
+  证明冻结版 yt_dlp 与 extractor 懒加载模块可正常导入（否则会 ImportError）。
 
 ## 风险表
 

@@ -42,6 +42,7 @@ class FakeClient(QObject):
         self.cancelled: list[str] = []
         self.fetched: list[str] = []
         self.fetch_calls: dict = {}
+        self.posts: list[tuple[str, dict, object]] = []
 
     def submit(self, path: str, overrides=None, translate_engine=None, ollama_model=None) -> None:
         self.submitted_paths.append(path)
@@ -54,6 +55,9 @@ class FakeClient(QObject):
     def fetch(self, path, on_done):
         self.fetched.append(path)
         self.fetch_calls[path] = on_done
+
+    def post_json(self, path, body, on_done):
+        self.posts.append((path, body, on_done))
 
 
 @pytest.fixture()
@@ -266,3 +270,202 @@ def test_usage_409_is_logged_as_warning(qapp) -> None:
     assert captured, "409 应写入日志"
     assert "损坏" in captured[0][0]
     assert captured[0][1] == "warn"
+
+
+# --------------------------------------------------------------------------- 链接下载 UI
+
+
+def _new_home(qapp):
+    client = FakeClient()
+    page = HomePage("http://127.0.0.1:1", client)
+    return page, client
+
+
+def _start(page, client, url="https://example.com/clip"):
+    page.dl_url.setText(url)
+    page._start_download()
+    assert client.posts, "应发出 POST /download"
+    return client.posts[-1]
+
+
+def test_download_button_disabled_until_url(qapp) -> None:
+    page, _ = _new_home(qapp)
+    assert not page.dl_download_button.isEnabled()
+    page.dl_url.setText("https://example.com/a")
+    assert page.dl_download_button.isEnabled()
+    page.dl_url.setText("   ")
+    assert not page.dl_download_button.isEnabled()
+
+
+def test_download_invalid_url_not_sent(qapp) -> None:
+    page, client = _new_home(qapp)
+    page.dl_url.setText("file:///C:/a.mp4")
+    page._start_download()
+    assert client.posts == []
+    assert "不合法" in page.dl_status.text()
+    assert page.dl_url.text() == "file:///C:/a.mp4"
+
+
+def test_download_valid_url_posts_and_shows_queued(qapp) -> None:
+    page, client = _new_home(qapp)
+    page.dl_url.setText("https://example.com/clip")
+    page._start_download()
+    path, body, cb = client.posts[-1]
+    assert path == "/download"
+    assert body == {"url": "https://example.com/clip"}, "默认不得携带 cookie_mode"
+    cb(202, {"download_id": "dl1", "state": "queued", "queue_position": 0, "percent": 0.0})
+    assert page._dl_active_id == "dl1"
+    assert "排队" in page.dl_status.text()
+    assert page.dl_cancel_button.isEnabled()
+    assert not page.dl_download_button.isEnabled()
+
+
+def test_download_progress_and_done_fill_dropzone_without_autostart(qapp, video: Path) -> None:
+    page, client = _new_home(qapp)
+    page.dl_url.setText("https://example.com/clip")
+    page._start_download()
+    client.posts[-1][2](202, {"download_id": "dl1", "state": "queued", "queue_position": 0})
+    page._on_event({"type": "download_progress", "download_id": "dl1", "percent": 0.42,
+                    "speed": 1_048_576, "eta": 3})
+    assert page.dl_progress.value() == 42
+    assert "42%" in page.dl_status.text()
+    page._on_event({"type": "download_done", "download_id": "dl1",
+                    "downloaded_path": str(video), "filename": "demo.mp4"})
+    assert page.video_path == str(video)
+    assert page.drop.title.text() == "demo.mp4"
+    assert page._dl_active_id is None
+    assert page.job_id is None and page.start_button.isEnabled()
+    assert client.submitted_paths == [], "下载完成不得自动开始处理"
+    assert page.dl_download_button.isEnabled()
+
+
+def test_download_error_keeps_url_and_shows_chinese(qapp) -> None:
+    page, client = _new_home(qapp)
+    page.dl_url.setText("https://example.com/x")
+    page._start_download()
+    client.posts[-1][2](202, {"download_id": "dl1", "state": "queued"})
+    page._on_event({"type": "download_error", "download_id": "dl1",
+                    "error": "网络不通或超时：请检查网络/代理后重试"})
+    assert "下载失败" in page.dl_status.text()
+    assert "网络不通" in page.dl_status.text()
+    assert page.dl_url.text() == "https://example.com/x", "失败后应保留原链接"
+    assert page._dl_active_id is None
+    assert page.dl_download_button.isEnabled()
+
+
+def test_download_submit_400_shows_chinese_detail(qapp) -> None:
+    page, client = _new_home(qapp)
+    page.dl_url.setText("https://example.com/x")
+    page._start_download()
+    client.posts[-1][2](400, {"detail": "不支持的链接协议（file:）：只允许 http / https"})
+    assert "不支持的链接协议" in page.dl_status.text()
+    assert page.dl_url.text() == "https://example.com/x"
+    assert page.dl_download_button.isEnabled()
+
+
+def test_download_cancel_calls_endpoint_and_shows_cancelled(qapp) -> None:
+    page, client = _new_home(qapp)
+    page.dl_url.setText("https://example.com/x")
+    page._start_download()
+    client.posts[-1][2](202, {"download_id": "dl1", "state": "queued"})
+    page._cancel_download()
+    path, body, cb = client.posts[-1]
+    assert path == "/downloads/dl1/cancel" and body == {}
+    cb(200, {"download_id": "dl1", "state": "cancelled"})
+    assert "已取消" in page.dl_status.text()
+    assert page.dl_url.text() == "https://example.com/x"
+    assert page._dl_active_id is None
+    assert page.dl_download_button.isEnabled()
+    assert not page.dl_cancel_button.isEnabled()
+
+
+def test_cookie_is_default_off_and_opt_in_only(qapp, video: Path) -> None:
+    page, client = _new_home(qapp)
+    # 即使下拉里选中了 Chrome，只要没展开高级选项，也不发送 cookie_mode
+    page.dl_cookie.setCurrentIndex(page.dl_cookie.findData("chrome"))
+    assert page.dl_advanced.isHidden()
+    page.dl_url.setText("https://example.com/a")
+    page._start_download()
+    assert "cookie_mode" not in client.posts[-1][1]
+    client.posts[-1][2](202, {"download_id": "d1", "state": "queued"})
+    page._on_event({"type": "download_done", "download_id": "d1",
+                    "downloaded_path": str(video), "filename": "demo.mp4"})
+
+    # 展开高级选项后才发送
+    page.dl_advanced_toggle.setChecked(True)
+    assert not page.dl_advanced.isHidden()
+    page._start_download()
+    assert client.posts[-1][1].get("cookie_mode") == "chrome"
+    client.posts[-1][2](202, {"download_id": "d2", "state": "queued"})
+    page._on_event({"type": "download_done", "download_id": "d2",
+                    "downloaded_path": str(video), "filename": "demo.mp4"})
+
+    # 选择"不使用浏览器 Cookie" → 不发送
+    page.dl_cookie.setCurrentIndex(page.dl_cookie.findData(""))
+    page._start_download()
+    assert "cookie_mode" not in client.posts[-1][1]
+
+
+def test_invalid_cookie_value_not_sent(qapp) -> None:
+    page, client = _new_home(qapp)
+    page.dl_advanced_toggle.setChecked(True)
+    page.dl_cookie.currentData = lambda: "safari"  # type: ignore[method-assign]
+    page.dl_url.setText("https://example.com/x")
+    body = page._download_request_body()
+    assert body is not None and "cookie_mode" not in body
+
+
+def test_download_messages_do_not_touch_running_job_ui(qapp, video: Path) -> None:
+    page, client = _new_home(qapp)
+    login_calls: list = []
+    page.log.append = lambda *a, **k: login_calls.append((a, k))  # type: ignore[method-assign]
+    page.video_path = r"D:\videos\current.mp4"
+    page.job_id = "job1"
+    page.start_button.setEnabled(False)
+    page.cancel_button.setEnabled(True)
+    page.progress.stage_label.setText("正在处理中")
+    page.dl_url.setText("https://example.com/clip")
+
+    page._on_event({"type": "download_job", "download_id": "dl1", "state": "queued"})
+    page._on_event({"type": "download_progress", "download_id": "dl1", "percent": 0.5})
+    page._on_event({"type": "download_done", "download_id": "dl1",
+                    "downloaded_path": str(video), "filename": "demo.mp4"})
+
+    assert page.job_id == "job1"
+    assert page.video_path == r"D:\videos\current.mp4", "处理中不得替换当前输入文件"
+    assert page._pending_download_path == str(video)
+    assert page.progress.stage_label.text() == "正在处理中"
+    assert page.start_button.isEnabled() is False
+    assert page.cancel_button.isEnabled() is True
+    assert login_calls == [], "下载消息不应改动处理任务的日志"
+
+    # 处理任务结束后，待填入的下载结果才填入
+    page._on_event({"type": "job", "job_id": "job1", "state": "done", "elapsed_s": 10,
+                    "run_dir": ""})
+    assert page.video_path == str(video)
+    assert page.drop.title.text() == "demo.mp4"
+    assert page.job_id is None
+
+
+def test_snapshot_downloads_missing_bad_types_and_restore(qapp, video: Path) -> None:
+    page, client = _new_home(qapp)
+    for snap in (
+        {"type": "snapshot", "jobs": []},
+        {"type": "snapshot", "jobs": [], "downloads": {}},
+        {"type": "snapshot", "jobs": [], "downloads": "bad"},
+        {"type": "snapshot", "jobs": [], "downloads": [None, 1, {"download_id": 5}, {"state": "running"}]},
+    ):
+        page._on_event(snap)
+    assert page._dl_active_id is None
+
+    page._on_event({"type": "snapshot", "jobs": [],
+                    "downloads": [{"download_id": "dl9", "state": "running", "percent": 0.5}]})
+    assert page._dl_active_id == "dl9"
+    assert page.dl_progress.value() == 50
+    assert page.dl_cancel_button.isEnabled()
+
+    page._on_event({"type": "snapshot", "jobs": [],
+                    "downloads": [{"download_id": "dl9", "state": "done",
+                                   "downloaded_path": str(video), "filename": "demo.mp4"}]})
+    assert page._dl_active_id is None
+    assert page.video_path == str(video)

@@ -15,11 +15,14 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QVBoxLayout, QWi
 from qfluentwidgets import (
     InfoBarPosition,
     BodyLabel,
+    CheckBox,
     ComboBox,
     FluentIcon as FIF,
     InfoBar,
     LargeTitleLabel,
+    LineEdit,
     PrimaryPushButton,
+    ProgressBar,
     PushButton,
     SimpleCardWidget,
     Slider,
@@ -32,6 +35,7 @@ from ..widgets.log_view import LogView
 from ..widgets.plate_preview import PlatePreview
 from ..widgets.stage_progress import StageProgress
 from ..widgets.typography import BodyText, HintText, PageTitle, SectionTitle
+from ....backends.downloader.yt_dlp import validate_url
 
 
 class HomePage(QWidget):
@@ -42,6 +46,10 @@ class HomePage(QWidget):
         self.video_path: str | None = None
         self.job_id: str | None = None
         self.run_dir: str | None = None
+        # 下载状态（与处理任务完全独立）
+        self._dl_active_id: str | None = None
+        self._pending_download_path: str | None = None
+        self._filling_from_download = False
         self.setObjectName("homePage")
 
         # 页面放进滚动容器：面板可增删（比如底板样式）时不会把上面的控件挤重叠
@@ -67,6 +75,65 @@ class HomePage(QWidget):
         self.drop.setMinimumHeight(220)
         self.drop.setMaximumHeight(240)   # 固定高度：否则会挤掉下面的语言卡与日志
         root.addWidget(self.drop, 0)
+
+        # ---- 视频链接下载（独立于处理任务）----
+        self.dl_card = SimpleCardWidget(self)
+        dl_box = QVBoxLayout(self.dl_card)
+        dl_box.setContentsMargins(16, 10, 16, 10)
+        dl_box.setSpacing(6)
+        dl_box.addWidget(SectionTitle("粘贴链接下载", self.dl_card))
+
+        dl_row = QHBoxLayout()
+        dl_row.setSpacing(10)
+        self.dl_url = LineEdit(self.dl_card)
+        self.dl_url.setPlaceholderText("粘贴视频链接（http/https；不支持 DRM 与播放列表）")
+        self.dl_url.textChanged.connect(self._refresh_dl_buttons)
+        dl_row.addWidget(self.dl_url, 1)
+        self.dl_download_button = PrimaryPushButton(FIF.DOWNLOAD, "下载", self.dl_card)
+        self.dl_download_button.setEnabled(False)
+        self.dl_download_button.clicked.connect(self._start_download)
+        dl_row.addWidget(self.dl_download_button)
+        self.dl_cancel_button = PushButton(FIF.CANCEL, "取消下载", self.dl_card)
+        self.dl_cancel_button.setEnabled(False)
+        self.dl_cancel_button.clicked.connect(self._cancel_download)
+        dl_row.addWidget(self.dl_cancel_button)
+        dl_box.addLayout(dl_row)
+
+        self.dl_progress = ProgressBar(self.dl_card)
+        self.dl_progress.setRange(0, 100)
+        self.dl_progress.setValue(0)
+        dl_box.addWidget(self.dl_progress)
+        self.dl_status = HintText("", self.dl_card)
+        dl_box.addWidget(self.dl_status)
+
+        self.dl_advanced_toggle = CheckBox("高级选项（使用浏览器 Cookie）", self.dl_card)
+        self.dl_advanced_toggle.toggled.connect(self._on_dl_advanced_toggled)
+        dl_box.addWidget(self.dl_advanced_toggle)
+        self.dl_advanced = QWidget(self.dl_card)
+        adv_box = QVBoxLayout(self.dl_advanced)
+        adv_box.setContentsMargins(0, 0, 0, 0)
+        adv_box.setSpacing(4)
+        adv_row = QHBoxLayout()
+        adv_row.setSpacing(10)
+        adv_row.addWidget(HintText("浏览器", self.dl_advanced))
+        self.dl_cookie = ComboBox(self.dl_advanced)
+        self.dl_cookie.addItem("不使用浏览器 Cookie", userData="")
+        self.dl_cookie.addItem("Chrome", userData="chrome")
+        self.dl_cookie.addItem("Edge", userData="edge")
+        self.dl_cookie.addItem("Firefox", userData="firefox")
+        self.dl_cookie.setFixedWidth(200)
+        adv_row.addWidget(self.dl_cookie)
+        adv_row.addStretch(1)
+        adv_box.addLayout(adv_row)
+        self.dl_cookie_warning = HintText(
+            "⚠ 读取浏览器 Cookie 可能涉及登录态，请仅在下载自己有权访问的内容时使用。",
+            self.dl_advanced,
+        )
+        self.dl_cookie_warning.setStyleSheet("color: #E5484D;")
+        adv_box.addWidget(self.dl_cookie_warning)
+        self.dl_advanced.setVisible(False)
+        dl_box.addWidget(self.dl_advanced)
+        root.addWidget(self.dl_card, 0)
 
         # 参数行：第一行放两个下拉框，第二行放说明（单行会被挤成两三行）
         options = SimpleCardWidget(self)
@@ -218,6 +285,9 @@ class HomePage(QWidget):
     # ------------------------------------------------------------------ 文件
 
     def _on_file(self, path: str) -> None:
+        if not getattr(self, "_filling_from_download", False):
+            # 用户手动选择了文件：丢弃尚未填入的下载结果，避免任务结束后被覆盖
+            self._pending_download_path = None
         self.video_path = path
         self.start_button.setEnabled(self.job_id is None)
         self.log.append(f"已选择：{path}")
@@ -283,6 +353,7 @@ class HomePage(QWidget):
         InfoBar.error("出错了", message, duration=6000, parent=self.window())
         self.start_button.setEnabled(bool(self.video_path))
         self.cancel_button.setEnabled(False)
+        self._refresh_dl_buttons()
 
     # ------------------------------------------------------------------ WebSocket
 
@@ -347,6 +418,10 @@ class HomePage(QWidget):
                 self._apply_snapshot_error(error.strip())
             else:
                 self._clear_snapshot_error()
+            self._restore_downloads_from_snapshot(msg)
+            return
+        if kind in ("download_job", "download_progress", "download_done", "download_error"):
+            self._on_download_event(msg)
             return
         if kind == "log":
             if msg.get("job_id") == self.job_id:
@@ -382,6 +457,7 @@ class HomePage(QWidget):
                     f"任务结束：{state}（耗时 {msg.get('elapsed_s')}s）",
                     level="ok" if ok else "error",
                 )
+                self._flush_pending_download()
                 if ok and not getattr(self, "_job_degraded", False):
                     # 本次翻译没降级 → 之前的告警已过期，立刻撤掉
                     self._clear_translate_banner()
@@ -399,6 +475,254 @@ class HomePage(QWidget):
                     InfoBar.error("处理失败", msg.get("error") or "请查看日志", duration=6000, parent=self.window())
             elif state == "running":
                 self.progress.stage_label.setText("已启动…")
+
+    # ------------------------------------------------------------------ 链接下载
+
+    def _refresh_dl_buttons(self, *_args) -> None:
+        has_url = bool(self.dl_url.text().strip())
+        self.dl_download_button.setEnabled(has_url and self._dl_active_id is None)
+
+    def _on_dl_advanced_toggled(self, checked: bool) -> None:
+        self.dl_advanced.setVisible(bool(checked))
+
+    def _selected_cookie_mode(self) -> str | None:
+        """只有展开高级选项并选择浏览器时才返回；默认永远不读 Cookie。"""
+        if not self.dl_advanced_toggle.isChecked():
+            return None
+        data = self.dl_cookie.currentData()
+        return data if data in ("chrome", "edge", "firefox") else None
+
+    def _download_request_body(self) -> dict | None:
+        raw = self.dl_url.text().strip()
+        if not raw:
+            self._set_dl_status("请输入视频链接", error=True)
+            return None
+        try:
+            clean = validate_url(raw)
+        except Exception as exc:  # noqa: BLE001 - 校验错误直接展示中文
+            self._set_dl_status(f"链接不合法：{exc}", error=True)
+            return None
+        body: dict = {"url": clean}
+        cookie = self._selected_cookie_mode()
+        if cookie in ("chrome", "edge", "firefox"):
+            body["cookie_mode"] = cookie
+        return body
+
+    def _set_dl_status(self, text: str, *, error: bool = False, ok: bool = False) -> None:
+        self.dl_status.setText(text)
+        if error:
+            self.dl_status.setStyleSheet("color: #E5484D;")
+        elif ok:
+            self.dl_status.setStyleSheet("color: #2FA84F;")
+        else:
+            self.dl_status.setStyleSheet("")
+
+    def _start_download(self) -> None:
+        if self._dl_active_id is not None or self.client is None:
+            return
+        body = self._download_request_body()
+        if body is None:
+            return
+        self.dl_download_button.setEnabled(False)
+        self.dl_cancel_button.setEnabled(False)
+        self.dl_progress.setValue(0)
+        self._set_dl_status("正在提交下载任务…")
+        self.client.post_json("/download", body, self._on_download_submitted)
+
+    def _on_download_submitted(self, status: int, payload: dict | None) -> None:
+        if status in (200, 202) and isinstance(payload, dict) and isinstance(payload.get("download_id"), str):
+            dl_id = payload["download_id"]
+            if self._dl_active_id is None:
+                self._adopt_download(dl_id)
+            self.dl_cancel_button.setEnabled(True)
+            self._handle_download_job(payload)
+            return
+        detail = payload.get("detail") if isinstance(payload, dict) and isinstance(payload.get("detail"), str) else ""
+        if status == 400:
+            text = detail or "链接不合法"
+            self._set_dl_status(f"无法下载：{text}", error=True)
+            InfoBar.error("无法下载", text, duration=6000, parent=self.window())
+        else:
+            text = detail or f"HTTP {status}"
+            self._set_dl_status(f"提交下载失败：{text}", error=True)
+            InfoBar.error("提交下载失败", text, duration=6000, parent=self.window())
+        self.dl_cancel_button.setEnabled(False)
+        self._refresh_dl_buttons()
+
+    def _adopt_download(self, download_id: str) -> None:
+        self._dl_active_id = download_id
+        self.dl_download_button.setEnabled(False)
+        self.dl_cancel_button.setEnabled(True)
+
+    def _handle_download_job(self, payload: dict) -> None:
+        state = payload.get("state")
+        if state == "queued":
+            pos = payload.get("queue_position")
+            if isinstance(pos, int) and pos > 0:
+                self._set_dl_status(f"已排队（前面还有 {pos} 个任务）")
+            else:
+                self._set_dl_status("已排队（即将开始）")
+        elif state == "running":
+            self.dl_cancel_button.setEnabled(True)
+            pct = payload.get("percent")
+            if isinstance(pct, (int, float)):
+                self.dl_progress.setValue(int(round(max(0.0, min(1.0, float(pct))) * 100)))
+            self._set_dl_status("下载中…")
+        elif state == "cancelled":
+            self._dl_active_id = None
+            self.dl_cancel_button.setEnabled(False)
+            self.dl_progress.setValue(0)
+            self._set_dl_status("已取消（链接已保留，可重试）")
+            self._refresh_dl_buttons()
+
+    def _handle_download_progress(self, payload: dict) -> None:
+        pct = payload.get("percent")
+        value = max(0.0, min(1.0, float(pct))) if isinstance(pct, (int, float)) else 0.0
+        self.dl_progress.setValue(int(round(value * 100)))
+        parts = [f"下载中 {int(round(value * 100))}%"]
+        speed = payload.get("speed")
+        if isinstance(speed, (int, float)) and speed > 0:
+            parts.append(f"{speed / 1_048_576:.1f} MB/s")
+        eta = payload.get("eta")
+        if isinstance(eta, (int, float)) and eta >= 0:
+            parts.append(f"剩余 {int(eta)} 秒")
+        self._set_dl_status(" · ".join(parts))
+
+    def _handle_download_done(self, payload: dict) -> None:
+        self._dl_active_id = None
+        self.dl_cancel_button.setEnabled(False)
+        self.dl_progress.setValue(100)
+        path = payload.get("downloaded_path")
+        filename = payload.get("filename") or (Path(path).name if isinstance(path, str) else "视频")
+        if not isinstance(path, str) or not path:
+            self._set_dl_status("下载完成但未返回文件路径", error=True)
+            self._refresh_dl_buttons()
+            return
+        target = Path(path)
+        if not target.is_file():
+            self._set_dl_status(f"下载完成但文件不存在：{target}", error=True)
+            InfoBar.error("文件不存在", f"下载的文件不存在：{target}", duration=6000, parent=self.window())
+            self._refresh_dl_buttons()
+            return
+        self._refresh_dl_buttons()
+        if self.job_id is not None:
+            # 处理任务进行中：不替换当前输入文件，等任务结束后再填入
+            self._pending_download_path = str(target)
+            self._set_dl_status(f"下载完成：{filename}（当前有处理任务，结束后自动填入拖拽区）")
+            return
+        self._apply_downloaded_file(target)
+
+    def _handle_download_error(self, payload: dict) -> None:
+        self._dl_active_id = None
+        self.dl_cancel_button.setEnabled(False)
+        error = payload.get("error")
+        text = error if isinstance(error, str) and error else "下载失败"
+        self._set_dl_status(f"下载失败：{text}", error=True)
+        InfoBar.error("下载失败", text, duration=8000, parent=self.window())
+        self._refresh_dl_buttons()
+
+    def _apply_downloaded_file(self, target: Path) -> None:
+        """把下载结果填入拖拽区（与手动选择一致，不自动开始处理）。"""
+        self._pending_download_path = None
+        self._filling_from_download = True
+        try:
+            self.drop.select(target)
+        finally:
+            self._filling_from_download = False
+        if self.video_path == str(target):
+            self._set_dl_status(
+                f"下载完成：{target.name} 已填入拖拽区（确认后点「开始处理」）", ok=True
+            )
+        else:
+            self._set_dl_status(f"下载的文件不是支持的视频格式：{target.name}", error=True)
+
+    def _flush_pending_download(self) -> None:
+        path = self._pending_download_path
+        if not path:
+            return
+        target = Path(path)
+        if target.is_file():
+            self._apply_downloaded_file(target)
+        else:
+            self._pending_download_path = None
+            self._set_dl_status(f"下载的文件已不存在：{target}", error=True)
+
+    def _cancel_download(self) -> None:
+        if self._dl_active_id is None or self.client is None:
+            return
+        dl_id = self._dl_active_id
+        self.dl_cancel_button.setEnabled(False)
+        self._set_dl_status("正在取消下载…")
+        self.client.post_json(f"/downloads/{dl_id}/cancel", {}, self._on_download_cancel_response)
+
+    def _on_download_cancel_response(self, status: int, payload: dict | None) -> None:
+        detail = payload.get("detail") if isinstance(payload, dict) and isinstance(payload.get("detail"), str) else ""
+        if status == 409:
+            self._set_dl_status("下载已结束，无需取消")
+            self.dl_cancel_button.setEnabled(False)
+        elif status in (200, 202) and isinstance(payload, dict):
+            if payload.get("state") == "cancelled" and payload.get("download_id") == self._dl_active_id:
+                self._handle_download_job(payload)
+        else:
+            self._set_dl_status(f"取消下载失败：{detail or f'HTTP {status}'}", error=True)
+            self.dl_cancel_button.setEnabled(self._dl_active_id is not None)
+
+    def _on_download_event(self, msg: dict) -> bool:
+        kind = msg.get("type")
+        dl_id = msg.get("download_id")
+        if kind not in ("download_job", "download_progress", "download_done", "download_error"):
+            return False
+        if not isinstance(dl_id, str):
+            return True
+        if self._dl_active_id is None and kind in ("download_job", "download_progress"):
+            state = msg.get("state")
+            if kind == "download_progress" or state in ("queued", "running"):
+                self._adopt_download(dl_id)
+        if dl_id != self._dl_active_id:
+            return True
+        if kind == "download_job":
+            self._handle_download_job(msg)
+        elif kind == "download_progress":
+            self._handle_download_progress(msg)
+        elif kind == "download_done":
+            self._handle_download_done(msg)
+        else:
+            self._handle_download_error(msg)
+        return True
+
+    def _restore_downloads_from_snapshot(self, msg: dict) -> None:
+        """WS 重连：消费快照里的 downloads（缺失/空/坏类型都安全忽略）。"""
+        downloads = msg.get("downloads")
+        if not isinstance(downloads, list):
+            return
+        entries = [
+            d for d in downloads
+            if isinstance(d, dict) and isinstance(d.get("download_id"), str)
+        ]
+        active = next((d for d in entries if d.get("state") in ("queued", "running")), None)
+        if self._dl_active_id is not None:
+            mine = next((d for d in entries if d.get("download_id") == self._dl_active_id), None)
+            if mine is None:
+                return  # 服务端不知情：保守不动本地状态
+            state = mine.get("state")
+            if state in ("queued", "running"):
+                self._handle_download_job(mine)
+                pct = mine.get("percent")
+                if isinstance(pct, (int, float)):
+                    self.dl_progress.setValue(int(round(max(0.0, min(1.0, float(pct))) * 100)))
+            elif state == "done":
+                self._handle_download_done(mine)
+            elif state == "failed":
+                self._handle_download_error(mine)
+            elif state == "cancelled":
+                self._handle_download_job({"state": "cancelled", "download_id": self._dl_active_id})
+            return
+        if active is not None:
+            self._adopt_download(active["download_id"])
+            self._handle_download_job(active)
+            pct = active.get("percent")
+            if isinstance(pct, (int, float)):
+                self.dl_progress.setValue(int(round(max(0.0, min(1.0, float(pct))) * 100)))
 
     # ------------------------------------------------------------------ 结果
 
