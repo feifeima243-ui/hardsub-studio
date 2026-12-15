@@ -43,6 +43,9 @@ class RunSummary(BaseModel):
     cost_cny: float | None = None
     cost_model: str | None = None
     cost_known: bool = False
+    # 坏数据降级标记（只增字段，不改变既有字段语义）
+    degraded: bool = False
+    degraded_reason: str | None = None
 
 
 class HistoryOut(BaseModel):

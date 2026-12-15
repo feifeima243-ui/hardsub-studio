@@ -208,3 +208,36 @@ def test_settings_clears_banner_when_model_ok(qapp) -> None:
         "runs_root": "D:/runs", "ollama_models_dir": "D:/models",
     })
     assert calls == [1]      # 环境恢复 → 撤掉过期告警
+
+
+def test_history_page_survives_malformed_payload(qapp) -> None:
+    """坏 payload 不能让历史页崩溃：非列表 runs、非 dict qc、字符串数字。"""
+    page = HistoryPage("http://127.0.0.1:1", None, FakeClient())
+    page._on_history(200, {
+        "runs": [
+            "not-a-dict",
+            {"run_id": "r1", "created_at": 12345, "status": None, "qc": "oops",
+             "elapsed_s": "fast", "usage_total_tokens": "100", "cost_cny": "x",
+             "cost_known": True, "artifacts": "bad", "input_name": 5},
+        ],
+        "runs_root": {"bad": 1},
+    })
+    assert page.table.rowCount() == 1
+    assert page.table.item(0, 0).text() == "-"
+
+
+def test_history_page_handles_non_list_runs(qapp) -> None:
+    page = HistoryPage("http://127.0.0.1:1", None, FakeClient())
+    page._on_history(200, {"runs": {"a": 1}, "runs_root": "D:/runs"})
+    assert page.table.rowCount() == 0
+
+
+def test_history_page_marks_degraded_rows(qapp) -> None:
+    page = HistoryPage("http://127.0.0.1:1", None, FakeClient())
+    page._on_history(200, {
+        "runs": [{"run_id": "r1", "status": "incomplete", "degraded": True,
+                  "degraded_reason": "manifest.json 无法解析", "input_name": "r1"}],
+        "runs_root": "D:/runs",
+    })
+    assert page.table.rowCount() == 1
+    assert "manifest" in page.table.item(0, 2).toolTip()

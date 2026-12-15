@@ -339,12 +339,15 @@ class SettingsPage(QWidget):
     def _on_translate_cfg(self, status: int, payload: dict | None) -> None:
         if status != 200 or not isinstance(payload, dict):
             return
-        idx = self.t_engine.findData(payload.get("engine") or "ollama")
+        engine = payload.get("engine") if payload.get("engine") in ("ollama", "openai") else "ollama"
+        idx = self.t_engine.findData(engine)
         if idx >= 0:
             self.t_engine.setCurrentIndex(idx)
-        self.t_api_base.setText(payload.get("api_base") or "")
-        self.t_model.setText(payload.get("model") or "")
-        masked = payload.get("api_key_masked") or ""
+        api_base = payload.get("api_base") if isinstance(payload.get("api_base"), str) else ""
+        model = payload.get("model") if isinstance(payload.get("model"), str) else ""
+        self.t_api_base.setText(api_base)
+        self.t_model.setText(model)
+        masked = payload.get("api_key_masked") if isinstance(payload.get("api_key_masked"), str) else ""
         self.t_key_state.setText(f"已保存 {masked}" if masked else "未配置")
         self._on_engine_change()
         saved_model = payload.get("ollama_model") or ""
@@ -457,8 +460,9 @@ class SettingsPage(QWidget):
         self.v_ffmpeg.setText("已就绪" if payload.get("ffmpeg_ok") else "缺失，请先 fetch-ffmpeg")
         self.v_runs.setText(str(payload.get("runs_root", "—")))
 
-        models = payload.get("ollama_models") or []
-        wanted = payload.get("ollama_model") or ""
+        models = payload.get("ollama_models")
+        models = models if isinstance(models, list) else []
+        wanted = payload.get("ollama_model") if isinstance(payload.get("ollama_model"), str) else ""
         if not payload.get("ollama_ok"):
             self.v_ollama.setText("未运行")
             self.ollama_button.setVisible(True)

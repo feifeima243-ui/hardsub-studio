@@ -31,9 +31,20 @@ def _read_all() -> dict:
         return {}
     try:
         # utf-8-sig：兼容被记事本写过 BOM 的文件
-        return json.loads(path.read_text(encoding="utf-8-sig")) or {}
-    except (OSError, json.JSONDecodeError):
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
         return {}
+
+
+def _translate_section(data: dict) -> dict:
+    """settings.json 里的 translate 段必须是对象；坏数据类型一律当作没有。"""
+    section = data.get("translate")
+    return section if isinstance(section, dict) else {}
+
+
+def _text(value: object, default: str = "") -> str:
+    return value.strip() if isinstance(value, str) else default
 
 
 def _write_all(data: dict) -> None:
@@ -44,14 +55,14 @@ def _write_all(data: dict) -> None:
 
 def get_translate() -> dict:
     """返回可直接下发给前端的配置：**不含明文 Key**。"""
-    raw = {**DEFAULT_TRANSLATE, **(_read_all().get("translate") or {})}
-    key_enc = str(raw.get("api_key_enc") or "")
+    raw = {**DEFAULT_TRANSLATE, **_translate_section(_read_all())}
+    key_enc = raw.get("api_key_enc") if isinstance(raw.get("api_key_enc"), str) else ""
     plain = secrets.decrypt(key_enc)
     return {
-        "engine": raw["engine"],
-        "ollama_model": raw.get("ollama_model") or "",
-        "api_base": raw.get("api_base") or DEFAULT_TRANSLATE["api_base"],
-        "model": raw.get("model") or DEFAULT_TRANSLATE["model"],
+        "engine": raw["engine"] if raw.get("engine") in ("ollama", "openai") else "ollama",
+        "ollama_model": _text(raw.get("ollama_model")),
+        "api_base": _text(raw.get("api_base")) or DEFAULT_TRANSLATE["api_base"],
+        "model": _text(raw.get("model")) or DEFAULT_TRANSLATE["model"],
         "has_key": bool(plain),
         "api_key_masked": secrets.mask(plain) if plain else "",
         "secure_storage": secrets.is_encrypted_storage(),
@@ -69,7 +80,7 @@ def save_translate(patch: dict) -> dict:
     - 其它非空字符串       → 加密后覆盖
     """
     all_data = _read_all()
-    current = {**DEFAULT_TRANSLATE, **(all_data.get("translate") or {})}
+    current = {**DEFAULT_TRANSLATE, **_translate_section(all_data)}
 
     for field in ("engine", "ollama_model", "api_base", "model"):
         if field in patch and patch[field] is not None:
@@ -94,29 +105,30 @@ def save_translate(patch: dict) -> dict:
 
 def translate_api_key() -> str:
     """**仅供后端发起请求时使用**，绝不可出现在任何 HTTP 响应里。"""
-    raw = {**DEFAULT_TRANSLATE, **(_read_all().get("translate") or {})}
-    return secrets.decrypt(str(raw.get("api_key_enc") or ""))
+    raw = {**DEFAULT_TRANSLATE, **_translate_section(_read_all())}
+    return secrets.decrypt(raw.get("api_key_enc") if isinstance(raw.get("api_key_enc"), str) else "")
 
 
 def engine() -> str:
-    return str({**DEFAULT_TRANSLATE, **(_read_all().get("translate") or {})}.get("engine") or "ollama")
+    value = {**DEFAULT_TRANSLATE, **_translate_section(_read_all())}.get("engine")
+    return value if value in ("ollama", "openai") else "ollama"
 
 
 def ollama_model() -> str:
-    return str({**DEFAULT_TRANSLATE, **(_read_all().get("translate") or {})}.get("ollama_model") or "")
+    return _text({**DEFAULT_TRANSLATE, **_translate_section(_read_all())}.get("ollama_model"))
 
 
 def api_base() -> str:
-    return str({**DEFAULT_TRANSLATE, **(_read_all().get("translate") or {})}.get("api_base") or "")
+    return _text({**DEFAULT_TRANSLATE, **_translate_section(_read_all())}.get("api_base"))
 
 
 def api_model() -> str:
-    return str({**DEFAULT_TRANSLATE, **(_read_all().get("translate") or {})}.get("model") or "")
+    return _text({**DEFAULT_TRANSLATE, **_translate_section(_read_all())}.get("model"))
 
 
 def usd_cny() -> float:
     try:
-        return float({**DEFAULT_TRANSLATE, **(_read_all().get("translate") or {})}.get("usd_cny") or 7.2)
+        return float({**DEFAULT_TRANSLATE, **_translate_section(_read_all())}.get("usd_cny") or 7.2)
     except (TypeError, ValueError):
         return 7.2
 

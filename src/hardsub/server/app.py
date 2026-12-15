@@ -9,12 +9,15 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import sys
 import threading
 
 from ..runtime import userconfig
+
+logger = logging.getLogger(__name__)
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
@@ -68,6 +71,12 @@ def _ffmpeg_path() -> Path | None:
         return bundled
     found = shutil.which("ffmpeg")
     return Path(found) if found else None
+
+
+def _num_or_none(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
 
 
 def _ollama_status(timeout: float = 1.5) -> dict:
@@ -249,7 +258,15 @@ def create_app(
         if not stats.is_file():
             raise HTTPException(status_code=404, detail="该任务还没有翻译统计")
         import json as _json_mod
-        return _json_mod.loads(stats.read_text(encoding="utf-8"))
+
+        try:
+            data = _json_mod.loads(stats.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            logger.warning("translate_stats.json 损坏（%s）：%s", run_id, exc)
+            raise HTTPException(status_code=409, detail="翻译统计文件损坏，已跳过") from exc
+        if not isinstance(data, dict):
+            raise HTTPException(status_code=409, detail="翻译统计文件内容不是对象，已跳过")
+        return data
 
     @app.get("/health", response_model=HealthOut)
     def health() -> HealthOut:
@@ -328,7 +345,11 @@ def create_app(
 
     @app.get("/history", response_model=HistoryOut)
     def history(limit: int = Query(default=50, ge=1, le=500)) -> HistoryOut:
-        runs = scan_runs(app.state.runs_root, limit=limit)
+        try:
+            runs = scan_runs(app.state.runs_root, limit=limit)
+        except Exception:  # noqa: BLE001 - 扫描器本身异常也不能把接口打成 500
+            logger.exception("扫描历史记录失败，返回空列表")
+            runs = []
         return HistoryOut(runs=runs, total=len(runs), runs_root=str(app.state.runs_root))
 
     # ---------------------------------------------------------------- 任务
@@ -402,7 +423,13 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"找不到字幕文件：{seg_file}")
         import json as _json
 
-        data = _json.loads(seg_file.read_text(encoding="utf-8"))
+        try:
+            data = _json.loads(seg_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            logger.warning("segments_tgt.json 损坏（%s）：%s", run_id, exc)
+            raise HTTPException(status_code=409, detail="字幕文件损坏，无法编辑") from exc
+        if not isinstance(data, dict):
+            raise HTTPException(status_code=409, detail="字幕文件内容不是对象")
 
         # 给编辑器一个可播放的源：优先用擦除后的 clean_av（与成片画面一致），
         # 没有则退回原始视频。
@@ -412,7 +439,10 @@ def create_app(
         if clean.is_file():
             video_path = str(clean)
         elif manifest_file.is_file():
-            video_path = str(_json.loads(manifest_file.read_text(encoding="utf-8")).get("input_path") or "")
+            try:
+                video_path = str(_json.loads(manifest_file.read_text(encoding="utf-8")).get("input_path") or "")
+            except (OSError, ValueError, AttributeError):
+                video_path = ""
         if not Path(video_path).is_file():
             video_path = ""
 
@@ -422,11 +452,12 @@ def create_app(
             "segments": [
                 {
                     "segment_id": s.get("segment_id"),
-                    "start": s.get("start"),
-                    "end": s.get("end"),
-                    "text": s.get("translated_text") or s.get("render_text") or "",
+                    "start": _num_or_none(s.get("start")),
+                    "end": _num_or_none(s.get("end")),
+                    "text": str(s.get("translated_text") or s.get("render_text") or ""),
                 }
-                for s in data.get("segments", [])
+                for s in (data.get("segments") if isinstance(data.get("segments"), list) else [])
+                if isinstance(s, dict)
             ],
         }
 
@@ -443,7 +474,13 @@ def create_app(
         if not manifest_file.is_file():
             raise HTTPException(status_code=404, detail="找不到 manifest.json")
 
-        data = _json.loads(seg_file.read_text(encoding="utf-8"))
+        try:
+            data = _json.loads(seg_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            logger.warning("segments_tgt.json 损坏（%s）：%s", run_id, exc)
+            raise HTTPException(status_code=409, detail="字幕文件损坏，无法重烧") from exc
+        if not isinstance(data, dict) or not isinstance(data.get("segments", []), list):
+            raise HTTPException(status_code=409, detail="字幕文件结构异常，无法重烧")
         edits = {e.segment_id: e for e in req.segments}
         original = data.get("segments", [])
         by_id = {s.get("segment_id"): s for s in original}

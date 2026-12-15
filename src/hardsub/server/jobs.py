@@ -243,10 +243,10 @@ class JobManager:
         env["PYTHONUNBUFFERED"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
 
+        # 取消可能落在任何时刻：queued 时取消会直接变成 cancelled，此时不要启动进程
         with self._lock:
-            job.state = "running"
-            job.started_at = time.time()
-        self._emit(job, "running")
+            if job.state == "cancelled" or job.cancel_requested:
+                return
 
         try:
             job.run_dir.mkdir(parents=True, exist_ok=True)
@@ -255,7 +255,16 @@ class JobManager:
                 job.state = "failed"
                 job.error = f"无法创建 run 目录: {exc}"
                 job.finished_at = time.time()
+            self._emit(job, "failed")
             return
+
+        # mkdir 期间用户可能点了取消
+        with self._lock:
+            if job.state == "cancelled" or job.cancel_requested:
+                if job.state != "cancelled":
+                    job.state = "cancelled"
+                    job.finished_at = time.time()
+                return
 
         if job.env_extra:
             env = {**env, **job.env_extra}
@@ -271,7 +280,31 @@ class JobManager:
             bufsize=1,
             creationflags=_CREATIONFLAGS,
         )
-        job.proc = proc
+
+        # 关键：state="running" 必须在 proc 就绪之后才置位。
+        # 否则"运行中"这个状态会有一个 proc is None 的窗口，取消落进去会被吞掉，
+        # 进程照常跑完，最后才被标记为已取消。
+        emitted_state: str | None = None
+        with self._lock:
+            job.proc = proc
+            was_cancelled = job.state == "cancelled"
+            if job.cancel_requested:
+                if not was_cancelled:
+                    job.state = "cancelled"
+                    job.finished_at = time.time()
+                already_cancelled = True
+            else:
+                already_cancelled = False
+                job.state = "running"
+                job.started_at = time.time()
+        if already_cancelled:
+            # 取消发生在 Popen 之前：进程刚起来就杀掉，避免白跑
+            self._kill_tree(job)
+            if not was_cancelled:
+                self._emit(job, "cancelled")
+                emitted_state = "cancelled"
+        else:
+            self._emit(job, "running")
 
         assert proc.stdout is not None
         for line in proc.stdout:
@@ -293,7 +326,8 @@ class JobManager:
             else:
                 job.state = "failed"
                 job.error = f"hsr run 退出码 {rc}"
-        self._emit(job, job.state)
+        if job.state != emitted_state:
+            self._emit(job, job.state)
 
     def _kill_tree(self, job: Job) -> None:
         proc = job.proc

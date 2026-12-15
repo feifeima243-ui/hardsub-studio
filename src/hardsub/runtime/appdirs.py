@@ -47,6 +47,12 @@ def looks_like_test_path(path: str | Path) -> bool:
     return any(marker in text for marker in _TEST_MARKERS)
 
 
+def _saved_data_dir() -> str:
+    """settings.json 里的 data_dir 必须是字符串；坏类型当作没设置。"""
+    value = _read_settings().get("data_dir")
+    return value.strip() if isinstance(value, str) else ""
+
+
 def settings_file() -> Path:
     """配置文件**始终**在默认位置，否则改完目录就找不回来了。"""
     return _localappdata() / "settings.json"
@@ -61,7 +67,7 @@ def data_home() -> Path:
     env = os.environ.get(ENV_DATA_HOME)
     if env:
         return Path(env).expanduser()
-    saved = _read_settings().get("data_dir")
+    saved = _saved_data_dir()
     if saved and not looks_like_test_path(saved):
         return Path(saved).expanduser()
     return default_data_home()
@@ -102,7 +108,7 @@ def apply_saved_settings() -> Path:
     防御：如果保存的路径带着 pytest / Temp 痕迹（跑测试时被写进真实配置的），
     直接丢弃并恢复默认——否则用户装好程序会看到一个 Temp 目录，且历史全是空的。
     """
-    saved = _read_settings().get("data_dir")
+    saved = _saved_data_dir()
     if saved and looks_like_test_path(saved):
         try:
             reset_data_dir()

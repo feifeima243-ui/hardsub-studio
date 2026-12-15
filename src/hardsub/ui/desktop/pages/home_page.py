@@ -419,7 +419,7 @@ class HomePage(QWidget):
         if status != 200 or not isinstance(payload, dict):
             return
         engine = payload.get("engine") or "ollama"
-        self._preferred_model = payload.get("ollama_model") or ""
+        self._preferred_model = payload.get("ollama_model") if isinstance(payload.get("ollama_model"), str) else ""
         index = self.engine_box.findData(engine)
         if index >= 0:
             self.engine_box.setCurrentIndex(index)
@@ -443,7 +443,8 @@ class HomePage(QWidget):
         if status != 200 or not isinstance(payload, dict):
             self.model_box.addItem("（读取失败）", userData="")
             return
-        models = payload.get("models") or []
+        models = payload.get("models")
+        models = [m for m in models if isinstance(m, str)] if isinstance(models, list) else []
         if not models:
             self.model_box.addItem("（没有可用模型）", userData="")
             self.model_box.setToolTip(

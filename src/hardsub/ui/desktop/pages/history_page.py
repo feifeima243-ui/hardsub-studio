@@ -38,16 +38,17 @@ STATUS_COLOR = {
 def _usage_text(run: dict) -> str:
     """Tokens / 成本：本地模型显示"免费"，云端显示人民币估算。"""
     total = run.get("usage_total_tokens")
-    if not isinstance(total, (int, float)) or total <= 0:
+    if isinstance(total, bool) or not isinstance(total, (int, float)) or total <= 0:
         return "-"
     if run.get("cost_known"):
-        cny = run.get("cost_cny") or 0.0
+        cny = run.get("cost_cny")
+        cny = float(cny) if isinstance(cny, (int, float)) and not isinstance(cny, bool) else 0.0
         return f"{int(total):,} · ¥{cny:.4f}"
     return f"{int(total):,} · 免费"
 
 
-def _short_time(value: str | None) -> str:
-    if not value:
+def _short_time(value: object) -> str:
+    if not isinstance(value, str) or not value:
         return "-"
     text = value.replace("T", " ")
     return text[5:16] if len(text) >= 16 else text
@@ -130,9 +131,11 @@ class HistoryPage(QWidget):
         if status != 200 or not isinstance(payload, dict):
             self.hint.setText(f"读取失败（HTTP {status}）")
             return
-        self._runs = payload.get("runs") or []
+        raw_runs = payload.get("runs")
+        # 后端异常时可能给出非列表：过滤掉坏元素，保证表格不出错
+        self._runs = [r for r in raw_runs if isinstance(r, dict)] if isinstance(raw_runs, list) else []
         self._fill()
-        root = payload.get("runs_root") or ""
+        root = payload.get("runs_root") if isinstance(payload.get("runs_root"), str) else ""
         self.hint.setText(
             f"共 {len(self._runs)} 条记录 · 数据目录: {root} · 双击一行可打开成片/报告/目录。"
         )
@@ -140,7 +143,7 @@ class HistoryPage(QWidget):
     def _fill(self) -> None:
         self.table.setRowCount(len(self._runs))
         for row, run in enumerate(self._runs):
-            qc = run.get("qc") or {}
+            qc = run.get("qc") if isinstance(run.get("qc"), dict) else {}
             status = str(run.get("status") or "incomplete")
             elapsed = run.get("elapsed_s")
             cer = qc.get("cer")
@@ -157,6 +160,8 @@ class HistoryPage(QWidget):
             ]
             for col, text in enumerate(cells):
                 item = QTableWidgetItem(str(text))
+                if col == 2 and run.get("degraded"):
+                    item.setToolTip(str(run.get("degraded_reason") or "该任务数据损坏，已降级显示"))
                 if col == 2:
                     item.setForeground(STATUS_COLOR.get(status, QColor("gray")))
                 elif col == 6:

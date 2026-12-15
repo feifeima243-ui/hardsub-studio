@@ -250,3 +250,19 @@ def test_api_cancel_running(api) -> None:
 
     # 已结束的任务再取消 → 409
     assert client.post(f"/cancel/{job_id}").status_code == 409
+
+
+def test_running_event_only_after_proc_ready(manager, video: Path) -> None:
+    """回归：state="running" 必须在 Popen 之后置位。
+
+    之前 running 先于 Popen 置位，取消落在 proc is None 的窗口会被吞掉，
+    进程照跑完再标成 cancelled。
+    """
+    mgr = manager(_argv(lines=2, sleep=0.05))
+    seen: list[tuple[str, object]] = []
+    mgr.set_event_sink(lambda job, ev: seen.append((ev.split(":")[0], job.proc)))
+    job = mgr.submit(video)
+    assert _wait(lambda: job.state in ("done", "failed", "cancelled"), timeout=15)
+    running = [proc for kind, proc in seen if kind == "running"]
+    assert running, "应至少发出一次 running 事件"
+    assert all(proc is not None for proc in running), "running 事件发出时 proc 必须已就绪"
