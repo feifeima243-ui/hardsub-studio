@@ -35,7 +35,7 @@ class TranslateStage(Stage):
         id="s70_translate",
         title="翻译（zh→en，Ollama / 降级链）",
         deps=("s60_align",),
-        version="1",
+        version="2",   # v2: 无字幕视频不再中断流水线，产出空字幕继续
         heavy=True,
         produces=("segments_tgt", "tgt_srt", "report"),
         validators=(("segments_tgt", Subtitles),),
@@ -62,10 +62,36 @@ class TranslateStage(Stage):
         src = Subtitles.model_validate_json(
             Path(ctx.upstream["s60_align"]["segments_final"]).read_text(encoding="utf-8")
         )
-        if not src.segments:
-            raise StageError("没有字幕片段可翻译")
-
         tcfg = ctx.cfg.translate
+        if not src.segments:
+            # 没有检测到硬字幕（例如无字幕的下载视频）：不应让整条流水线失败。
+            # 产出空字幕并继续，让后续 S80~S120 正常收尾（成片=原画面，QC 正常出报告）。
+            ctx.log("[告警] 未检测到任何硬字幕，跳过翻译（将产出无字幕成片）")
+            out = Subtitles(video=src.video, segments=[])
+            sp = ctx.path("segments/segments_tgt.json")
+            sp.write_text(out.model_dump_json(indent=2), encoding="utf-8")
+            srt_path = save_srt([], ctx.path("subs/tgt.srt"))
+            usage_obj = TokenUsage()
+            model_used = (
+                tcfg.ollama.model if tcfg.backend == "ollama"
+                else tcfg.openai_compat.model if tcfg.backend == "openai_compat"
+                else tcfg.backend
+            )
+            cost = estimate_cost(model_used, usage_obj)
+            stp = ctx.write_json("translate/translate_stats.json", {
+                "backend": "skipped-empty", "model": model_used,
+                "usage": usage_obj.to_dict(), "cost": cost,
+            })
+            report = {
+                "backend": "skipped-empty", "usage": usage_obj.to_dict(), "cost": cost,
+                "stats": str(stp), "model": tcfg.ollama.model, "target": tcfg.target_lang,
+                "n_segments": 0, "n_cached": 0, "n_translated": 0, "n_failed": 0,
+                "n_untranslated": 0, "cache_hit_rate": 0.0, "elapsed_s": 0.0,
+                "avg_batch_s": None, "max_chars": tcfg.max_chars_per_line, "glossary_terms": 0,
+                "failures": [], "backend_errors": [], "degraded_to_passthrough": False, "flags": {},
+            }
+            rp = ctx.write_json("translate/report.json", report)
+            return {"segments_tgt": sp, "tgt_srt": srt_path, "report": rp}
         glossary = load_glossary(tcfg.glossary_path)
         ghash = glossary_hash(glossary)
         cache = TranslationCache(ctx.run_dir / "translate" / "cache.json")

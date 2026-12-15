@@ -550,3 +550,45 @@ def test_cancel_endpoint_returns_409_for_finished(tmp_path: Path) -> None:
         assert "已结束" in r2.json()["detail"]
     finally:
         mgr.shutdown(timeout=2)
+
+
+def test_cancel_job_does_not_affect_download(tmp_path: Path) -> None:
+    """取消处理任务不影响独立下载（下载继续到完成）。"""
+    release = threading.Event()
+
+    def slow_download(url, outdir, *, progress_cb=None, cancel_event=None, cookie_mode=None):
+        while not release.is_set():
+            if cancel_event is not None and cancel_event.is_set():
+                raise DownloadCancelled("x")
+            time.sleep(0.01)
+        path = Path(outdir) / "indep.mp4"
+        path.write_bytes(b"\x00" * 64)
+        return path
+
+    job_mgr = JobManager(
+        runs_root=tmp_path / "runs",
+        argv_builder=lambda job: [sys.executable, "-u", "-c", "import time; time.sleep(10)"],
+        cwd=tmp_path,
+    )
+    mgr = DownloadManager(tmp_path / "downloads", downloader=slow_download, validator=lambda p: (True, ""))
+    app = create_app(runs_root=tmp_path / "runs", probe=False, job_manager=job_mgr, download_manager=mgr)
+    client = TestClient(app)
+    try:
+        video = tmp_path / "clip.mp4"
+        video.write_bytes(b"\x00" * 16)
+        run_resp = client.post("/run", json={"video_path": str(video)})
+        job_id = run_resp.json()["job_id"]
+        dl_resp = client.post("/download", json={"url": "https://example.com/indep"})
+        download_id = dl_resp.json()["download_id"]
+        assert _wait(lambda: client.get(f"/downloads/{download_id}").json()["state"] == "running")
+        # 取消处理任务
+        client.post(f"/cancel/{job_id}")
+        assert _wait(lambda: client.get(f"/jobs/{job_id}").json()["state"] == "cancelled", timeout=10)
+        # 下载不受影响，仍为 running；释放后正常完成
+        assert client.get(f"/downloads/{download_id}").json()["state"] == "running"
+        release.set()
+        assert _wait(lambda: client.get(f"/downloads/{download_id}").json()["state"] == "done")
+    finally:
+        release.set()
+        mgr.shutdown(timeout=2)
+        job_mgr.shutdown(timeout=2)

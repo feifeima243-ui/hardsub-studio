@@ -1,6 +1,6 @@
 # v1.2 方案：整体优化 + yt-dlp 下载模块
 
-> 状态：已确认 · **步骤 1~6 已完成**（含 GUI 下载入口与打包 spec）· 其余待做
+> 状态：**全部完成（v1.2.0 已发布）**——步骤 1~8 全部落地；下载模块、契约校验、容错与 WS 可观测性均已交付
 
 ---
 
@@ -173,6 +173,17 @@ def download_video(url, dest_dir, *, max_height=1080, cookies_browser=None,
 - 安装版实测（`--serve`，真实公开直链 MP4 `https://www.w3schools.com/html/mov_bbb.mp4`）：
   `POST /download` → done，`downloaded_path=E:\hardsub-studio\downloads\mov_bbb.mp4`（788,493 字节，与 Content-Length 一致）；
   证明冻结版 yt_dlp 与 extractor 懒加载模块可正常导入（否则会 ImportError）。
+
+
+### 主线二-4 验证记录（2026-12-15）
+
+- 公开直链 MP4（`https://www.w3schools.com/html/mov_bbb.mp4`，无硬字幕）：
+  `POST /download` → done（788,493 B）→ 填入拖拽区 → 用户确认 `POST /run`（semi_transparent）→ S00~S120 全部完成
+  → `output/final.mp4`（637,409 B）+ `qc_report.html/json`（QC PASS，n_segments=0）；再调用 `/runs/{id}/subtitles`（200，0 条）
+  与 `/runs/{id}/reburn`（done）验证编辑/重烧链路；
+- 公开视频页（YouTube 两个测试视频）→ 均被映射为「视频不可用/地区受限」或「站点要求登录或人机验证（风控）：可尝试启用浏览器 Cookie 后重试」，**未硬绕，如实记录**；
+- 数据目录切换：`/config/data-dir` 后下载落到新目录 `downloads/`；重启服务后 `runs_root` 与 `downloads/` 路径保持（用隔离 LOCALAPPDATA 验证）；
+- 下载不进 `/history`（下载后 `/history` 仅处理 run；`/downloads` 独立列表）。
 
 ## 风险表
 

@@ -105,7 +105,9 @@ def build_ass(
     bold: bool = False,
 ) -> str:
     """生成完整 ASS 文本。每条字幕用 ``\\pos`` 锚在 bbox 中心，保留原位置。"""
-    style = style_from_hint(hint, width=width, height=height, bbox=segments[0].bbox, font_name=font_name, bold=bold)
+    # 没有字幕（例如无硬字幕的视频）：仍返回合法的空 ASS（只有样式头、无 Event）
+    anchor_bbox = segments[0].bbox if segments else BBox(x=0, y=0, w=1, h=1)
+    style = style_from_hint(hint, width=width, height=height, bbox=anchor_bbox, font_name=font_name, bold=bold)
     head = [
         "[Script Info]",
         "ScriptType: v4.00+",
