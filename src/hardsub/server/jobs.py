@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import queue
 import subprocess
@@ -92,6 +93,9 @@ def default_argv(job: Job) -> list[str]:
         argv += ["--set", item]
     argv += list(job.extra_args)
     return argv
+
+
+logger = logging.getLogger(__name__)
 
 
 class JobManager:
@@ -218,8 +222,19 @@ class JobManager:
             return
         try:
             self._on_event(job, kind if line is None else f"{kind}:{line}")
-        except Exception:  # noqa: BLE001 - 事件回调不能影响主流程
-            pass
+        except Exception as exc:  # noqa: BLE001 - 事件回调不能影响主流程，但必须留痕
+            # 同类异常只记一次（避免每行日志都触发一堆堆栈）；
+            # 首次用 logger.exception 保留完整堆栈与原因。
+            key = (type(exc).__name__, str(exc)[:120])
+            if not hasattr(self, "_event_errors_seen"):
+                self._event_errors_seen = set()
+            if key in self._event_errors_seen:
+                return
+            self._event_errors_seen.add(key)
+            logger.exception(
+                "事件回调异常（job=%s kind=%s）：%s: %s；同类错误之后不再重复记录",
+                job.job_id, kind, type(exc).__name__, exc,
+            )
 
     def _loop(self) -> None:
         while True:

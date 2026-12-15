@@ -146,7 +146,11 @@ class SubtitleEditorDialog(QDialog):
 
     def _on_loaded(self, status: int, payload: dict | None) -> None:
         if status != 200 or not isinstance(payload, dict):
-            self.hint.setText(f"读取失败（HTTP {status}）")
+            detail = payload.get("detail") if isinstance(payload, dict) else None
+            prefix = "该任务产物已损坏，无法读取" if status == 409 else "读取失败"
+            text = f"{prefix}：{detail}" if detail else f"{prefix}（HTTP {status}）"
+            self.hint.setText(text)
+            InfoBar.error("无法读取字幕", text, duration=8000, parent=self)
             return
 
         segments = payload.get("segments") or []
@@ -329,8 +333,10 @@ class SubtitleEditorDialog(QDialog):
             self.accept()
             return
         detail = (payload or {}).get("detail") if isinstance(payload, dict) else f"HTTP {status}"
-        self.hint.setText(f"提交失败：{detail}")
-        InfoBar.error("提交失败", str(detail), duration=8000, parent=self)
+        prefix = "该任务产物已损坏，无法重烧" if status == 409 else "提交失败"
+        text = f"{prefix}：{detail}"
+        self.hint.setText(text)
+        InfoBar.error("无法重烧", text, duration=8000, parent=self)
 
     def closeEvent(self, event) -> None:  # noqa: N802
         try:

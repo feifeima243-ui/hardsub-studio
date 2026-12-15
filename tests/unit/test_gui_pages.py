@@ -241,3 +241,25 @@ def test_history_page_marks_degraded_rows(qapp) -> None:
     })
     assert page.table.rowCount() == 1
     assert "manifest" in page.table.item(0, 2).toolTip()
+
+
+def test_settings_health_tolerates_ws_field_variants(qapp) -> None:
+    """新增的 ws 统计字段：缺失/存在/类型错误都不能让设置页崩。"""
+    page = SettingsPage("http://127.0.0.1:1", None, FakeClient())
+    base = {
+        "version": "1.2.0", "gpu": True, "ffmpeg_ok": True, "ollama_ok": True,
+        "ollama_models": ["qwen2.5:7b-instruct"], "ollama_model": "qwen2.5:7b-instruct",
+        "ollama_model_ok": True, "runs_root": "D:/runs", "ollama_models_dir": "D:/models",
+    }
+    page._on_health(200, base)                                          # 无 ws
+    page._on_health(200, {**base, "ws": {}})                            # 空 ws
+    page._on_health(200, {**base, "ws": {"connections": 1, "unknown": 9}})  # 多余字段
+    page._on_health(200, {**base, "ws": "garbage"})                     # 类型错
+    page._on_health(200, {**base, "extra_field": {"x": 1}})             # 未知字段
+    assert "已连接" in page.v_ollama.text()
+
+
+def test_history_page_409_shows_chinese_detail(qapp) -> None:
+    page = HistoryPage("http://127.0.0.1:1", None, FakeClient())
+    page._on_history(409, {"detail": "该任务产物已损坏"})
+    assert "损坏" in page.hint.text()

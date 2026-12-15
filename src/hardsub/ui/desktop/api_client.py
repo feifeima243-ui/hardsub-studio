@@ -19,6 +19,21 @@ import httpx
 from PySide6.QtCore import QObject, Signal
 
 
+def build_run_body(
+    video_path: str,
+    overrides: list[str] | None = None,
+    translate_engine: str | None = None,
+    ollama_model: str | None = None,
+) -> dict:
+    """构造 POST /run 的请求体（纯函数，便于单测）。"""
+    return {
+        "video_path": video_path,
+        "overrides": list(overrides or []),
+        "translate_engine": translate_engine,
+        "ollama_model": ollama_model,
+    }
+
+
 class BackendClient(QObject):
     # 任意 WS 消息（snapshot/job/stage/progress/log）
     event = Signal(dict)
@@ -87,9 +102,12 @@ class BackendClient(QObject):
                         if self._stop.is_set():
                             return
                         try:
-                            self.event.emit(json.loads(raw))
-                        except json.JSONDecodeError:
+                            message = json.loads(raw)
+                        except (json.JSONDecodeError, TypeError):
                             continue
+                        # 只把对象交给 UI：数组/字符串等畸形消息直接跳过，避免跨线程槽函数抛错
+                        if isinstance(message, dict):
+                            self.event.emit(message)
             except Exception:  # noqa: BLE001 - 断线重连交给循环
                 self.connection.emit(False)
                 await asyncio.sleep(2.0)
@@ -104,20 +122,13 @@ class BackendClient(QObject):
         translate_engine: str | None = None,
         ollama_model: str | None = None,
     ) -> None:
-        self._spawn(self._submit(video_path, overrides or []))
+        body = build_run_body(video_path, overrides, translate_engine, ollama_model)
+        self._spawn(self._submit(body))
 
-    async def _submit(self, video_path: str, overrides: list[str]) -> None:
+    async def _submit(self, body: dict) -> None:
         try:
             async with httpx.AsyncClient(timeout=20) as client:
-                resp = await client.post(
-                    f"{self.api_base}/run",
-                    json={
-                        "video_path": video_path,
-                        "overrides": overrides,
-                        "translate_engine": translate_engine,
-                        "ollama_model": ollama_model,
-                    },
-                )
+                resp = await client.post(f"{self.api_base}/run", json=body)
             if resp.status_code >= 400:
                 self.failed.emit(f"提交失败 {resp.status_code}: {resp.text[:200]}")
                 return

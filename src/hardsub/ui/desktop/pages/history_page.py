@@ -129,7 +129,8 @@ class HistoryPage(QWidget):
 
     def _on_history(self, status: int, payload: dict | None) -> None:
         if status != 200 or not isinstance(payload, dict):
-            self.hint.setText(f"读取失败（HTTP {status}）")
+            detail = payload.get("detail") if isinstance(payload, dict) else None
+            self.hint.setText(f"读取失败：{detail}" if detail else f"读取失败（HTTP {status}）")
             return
         raw_runs = payload.get("runs")
         # 后端异常时可能给出非列表：过滤掉坏元素，保证表格不出错

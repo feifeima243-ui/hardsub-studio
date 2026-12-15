@@ -223,3 +223,29 @@ def test_replace_all_can_add_and_delete(api) -> None:
     assert by_id["s0009"]["translated_text"] == "Inserted"
     assert by_id["s0009"]["bbox"]                  # 新行继承模板 bbox，不会因为缺字段校验失败
     assert by_id["s0003"] if "s0003" in by_id else True
+
+
+def test_editor_409_shows_corrupt_message() -> None:
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    from hardsub.ui.desktop.dialogs.subtitle_editor import SubtitleEditorDialog
+
+    app = QApplication.instance() or QApplication([])
+
+    class Fake409:
+        def fetch(self, path, cb):
+            cb(409, {"detail": "字幕文件损坏，无法编辑"})
+
+        def post_json(self, path, body, cb):
+            cb(409, {"detail": "字幕文件损坏，无法重烧"})
+
+    dlg = SubtitleEditorDialog("http://127.0.0.1:1", Fake409(), "r1")
+    assert "损坏" in dlg.hint.text()
+    assert "无法读取" in dlg.hint.text()
+
+    dlg._on_saved(409, {"detail": "字幕文件损坏，无法重烧"})
+    assert "无法重烧" in dlg.hint.text()
+    dlg.player.stop()
+    app.processEvents()

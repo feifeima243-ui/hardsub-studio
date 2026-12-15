@@ -287,18 +287,71 @@ class HomePage(QWidget):
     # ------------------------------------------------------------------ WebSocket
 
     def _on_connection(self, ok: bool) -> None:
-        self.conn_label.setText("已连接" if ok else "未连接（重试中）")
-        self.conn_label.setStyleSheet(
-            "color: #2FA84F;" if ok else "color: #D9822B;"
+        self._connected = bool(ok)
+        self._render_conn_label()
+
+    def _render_conn_label(self) -> None:
+        if not getattr(self, "_connected", False):
+            self.conn_label.setText("未连接（重试中）")
+            self.conn_label.setStyleSheet("color: #D9822B;")
+        elif getattr(self, "_snapshot_error", ""):
+            self.conn_label.setText("已连接（状态降级）")
+            self.conn_label.setStyleSheet("color: #D9822B;")
+        else:
+            self.conn_label.setText("已连接")
+            self.conn_label.setStyleSheet("color: #2FA84F;")
+
+    def _apply_snapshot_error(self, error: str) -> None:
+        """快照构造失败：连接还在，但状态未知——要显式告诉用户，不能静默。"""
+        previous = getattr(self, "_snapshot_error", "")
+        self._snapshot_error = error
+        self._render_conn_label()
+        if previous == error:
+            return
+        self.log.append(f"[告警] 后端状态快照构造失败：{error}", level="warn")
+        bar = getattr(self, "_snapshot_bar", None)
+        if bar is not None:
+            try:
+                bar.close()
+            except RuntimeError:
+                pass
+        self._snapshot_bar = InfoBar.warning(
+            "连接正常，但状态同步降级",
+            f"后端未能生成任务列表快照：{error}\n"
+            "已连接并继续接收实时进度；任务列表可能为空，可稍后重试刷新。",
+            duration=-1,
+            position=InfoBarPosition.TOP_RIGHT,
+            parent=self.window(),
         )
 
+    def _clear_snapshot_error(self) -> None:
+        if not getattr(self, "_snapshot_error", ""):
+            return
+        self._snapshot_error = ""
+        bar = getattr(self, "_snapshot_bar", None)
+        if bar is not None:
+            try:
+                bar.close()
+            except RuntimeError:
+                pass
+        self._snapshot_bar = None
+        self._render_conn_label()
+
     def _on_event(self, msg: dict) -> None:
+        if not isinstance(msg, dict):
+            return
         kind = msg.get("type")
         if kind == "snapshot":
+            error = msg.get("error")
+            if isinstance(error, str) and error.strip():
+                self._apply_snapshot_error(error.strip())
+            else:
+                self._clear_snapshot_error()
             return
         if kind == "log":
             if msg.get("job_id") == self.job_id:
-                line = msg.get("line", "")
+                raw_line = msg.get("line")
+                line = raw_line if isinstance(raw_line, str) else str(raw_line if raw_line is not None else "")
                 self.log.append(line)
                 self._maybe_warn_translate(line)
             return
@@ -317,7 +370,9 @@ class HomePage(QWidget):
             if state in ("done", "failed", "cancelled"):
                 ok = state == "done"
                 self.job_id = None
-                self.run_dir = msg.get("run_dir") or self.run_dir
+                run_dir = msg.get("run_dir")
+                if isinstance(run_dir, str) and run_dir:
+                    self.run_dir = run_dir
                 self.progress.finish(ok)
                 self.cancel_button.setEnabled(False)
                 self.start_button.setEnabled(bool(self.video_path))
@@ -392,6 +447,13 @@ class HomePage(QWidget):
 
     def _on_usage(self, status: int, payload: dict | None) -> None:
         """任务结束后展示本次 Token 消耗与预估成本。"""
+        if status == 409:
+            detail = payload.get("detail") if isinstance(payload, dict) else ""
+            self.log.append(
+                f"[告警] 该任务产物已损坏，无法读取翻译统计：{detail or status}",
+                level="warn",
+            )
+            return
         if status != 200 or not isinstance(payload, dict):
             return
         usage = payload.get("usage") or {}

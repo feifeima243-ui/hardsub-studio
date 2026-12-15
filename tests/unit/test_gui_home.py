@@ -224,3 +224,45 @@ def test_banner_kept_when_job_still_degraded(qapp, video: Path, tmp_path: Path) 
     page._on_event({"type": "job", "job_id": "j1", "state": "done", "elapsed_s": 10, "run_dir": str(tmp_path)})
     assert page._translate_bar is not None   # 这次确实降级了，保留
     page._clear_translate_banner()
+
+
+def test_snapshot_error_shows_degraded_not_disconnect(qapp) -> None:
+    """快照构造失败要显示降级状态，不能空白/断连崩溃。"""
+    page = HomePage("http://127.0.0.1:1", FakeClient())
+    page._on_connection(True)
+    assert page.conn_label.text() == "已连接"
+    page._on_event({"type": "snapshot", "jobs": [], "error": "RuntimeError: snapshot boom"})
+    assert "降级" in page.conn_label.text()
+    assert page._snapshot_error == "RuntimeError: snapshot boom"
+    # 收到正常快照后恢复
+    page._on_event({"type": "snapshot", "jobs": []})
+    assert page.conn_label.text() == "已连接"
+    assert page._snapshot_error == ""
+
+
+def test_snapshot_tolerates_missing_extra_and_bad_fields(qapp) -> None:
+    page = HomePage("http://127.0.0.1:1", FakeClient())
+    page._on_connection(True)
+    for msg in (
+        {"type": "snapshot"},
+        {"type": "snapshot", "jobs": [], "extra": 1},
+        {"type": "snapshot", "error": None},
+        {"type": "snapshot", "error": {"nested": True}},
+        {"type": "snapshot", "error": 500},
+    ):
+        page._on_event(msg)
+    assert page.conn_label.text() == "已连接"
+    # 非 dict 消息也不崩
+    page._on_event("garbage")  # type: ignore[arg-type]
+    page._on_event({"type": "log", "job_id": None, "line": 123})
+    page._on_event({"type": "job", "job_id": None, "state": "done", "run_dir": 42})
+
+
+def test_usage_409_is_logged_as_warning(qapp) -> None:
+    page = HomePage("http://127.0.0.1:1", FakeClient())
+    captured: list[tuple[str, object]] = []
+    page.log.append = lambda text, **kw: captured.append((text, kw.get("level")))  # type: ignore[method-assign]
+    page._on_usage(409, {"detail": "翻译统计文件损坏，已跳过"})
+    assert captured, "409 应写入日志"
+    assert "损坏" in captured[0][0]
+    assert captured[0][1] == "warn"

@@ -287,6 +287,7 @@ def create_app(
             ollama_model=wanted,
             ollama_model_ok=bool(wanted) and wanted in status["models"],
             ollama_models_dir=os.environ.get("OLLAMA_MODELS", ""),
+            ws=app.state.broadcaster.stats(),
         )
 
     @app.post("/ollama/restart")

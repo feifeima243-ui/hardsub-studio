@@ -66,6 +66,8 @@ class HealthOut(BaseModel):
     ollama_model: str = ""
     ollama_model_ok: bool = False
     ollama_models_dir: str = ""
+    # WebSocket 运行统计（只增字段；前端需容忍缺失/为空/多余字段）
+    ws: dict[str, int] = Field(default_factory=dict)
 
 
 class RunRequest(BaseModel):
