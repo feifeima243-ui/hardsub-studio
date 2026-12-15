@@ -7,6 +7,7 @@ from .yt_dlp import (
     InvalidUrlError,
     PlaylistNotSupportedError,
     download,
+    normalize_cookie_mode,
     sanitize_filename,
     validate_url,
 )
@@ -18,6 +19,7 @@ __all__ = [
     "InvalidUrlError",
     "PlaylistNotSupportedError",
     "download",
+    "normalize_cookie_mode",
     "sanitize_filename",
     "validate_url",
 ]

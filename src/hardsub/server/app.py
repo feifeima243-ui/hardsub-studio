@@ -16,12 +16,15 @@ import sys
 import threading
 
 from ..runtime import userconfig
+from ..backends.downloader.yt_dlp import DownloadError as _DlError
+from ..backends.downloader.yt_dlp import InvalidUrlError as _DlInvalidUrl
 
 logger = logging.getLogger(__name__)
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
 
+from .downloads import DownloadFinished, DownloadManager, DownloadNotFound
 from .history import scan_runs
 from .jobs import Job, JobManager
 from .progress import ProgressTracker
@@ -31,6 +34,9 @@ from .schemas import (
     HistoryOut,
     JobListOut,
     JobOut,
+    DownloadListOut,
+    DownloadOut,
+    DownloadRequest,
     OllamaModelsOut,
     ReburnRequest,
     RunRequest,
@@ -140,6 +146,8 @@ def create_app(
     probe: bool = True,
     allow_origins: list[str] | None = None,
     job_manager: JobManager | None = None,
+    download_manager: DownloadManager | None = None,
+    download_dir: str | Path | None = None,
 ) -> FastAPI:
     app = FastAPI(title="hardsub-studio", version=_app_version())
     app.state.runs_root = Path(runs_root) if runs_root is not None else default_runs_root()
@@ -148,6 +156,16 @@ def create_app(
     app.state.jobs_lock = threading.Lock()
     app.state.broadcaster = Broadcaster()
     app.state.tracker = ProgressTracker()
+    # 下载目录固定为 <数据目录>/downloads（数据目录 = runs_root 的父目录），不接受客户端指定
+    app.state.downloads_root = (
+        Path(download_dir)
+        if download_dir is not None
+        else Path(app.state.runs_root).parent / "downloads"
+    )
+    app.state.download_manager = download_manager
+    app.state.downloads_lock = threading.Lock()
+    if download_manager is not None:
+        download_manager.set_broadcaster(app.state.broadcaster)
 
     if allow_origins:
         from fastapi.middleware.cors import CORSMiddleware
@@ -355,6 +373,19 @@ def create_app(
 
     # ---------------------------------------------------------------- 任务
 
+    def _downloads() -> DownloadManager:
+        """懒创建下载管理器：只读接口（/history、/health）不应拉起下载线程。"""
+        mgr: DownloadManager | None = app.state.download_manager
+        if mgr is None:
+            with app.state.downloads_lock:
+                mgr = app.state.download_manager
+                if mgr is None:
+                    root = Path(app.state.downloads_root)
+                    root.mkdir(parents=True, exist_ok=True)
+                    mgr = DownloadManager(root, broadcaster=app.state.broadcaster)
+                    app.state.download_manager = mgr
+        return mgr
+
     def _jobs() -> JobManager:
         """懒创建：只读接口（/health、/history）不应拉起工作线程。"""
         mgr: JobManager | None = app.state.job_manager
@@ -382,10 +413,15 @@ def create_app(
         mgr.set_event_sink(sink)
         app.state.wired_manager = mgr
 
+    def _downloads_snapshot() -> list[dict]:
+        mgr = app.state.download_manager
+        return mgr.snapshot() if mgr is not None else []
+
     app.include_router(
         make_ws_router(
             app.state.broadcaster,
             lambda: [job_to_dto(j, _jobs()).model_dump() for j in _jobs().list()[:20]],
+            downloads_provider=_downloads_snapshot,
         )
     )
 
@@ -413,6 +449,11 @@ def create_app(
         mgr = app.state.job_manager
         if mgr is not None:
             mgr.runs_root = app.state.runs_root
+        # 下载目录跟随数据目录
+        app.state.downloads_root = target / "downloads"
+        dl_mgr = app.state.download_manager
+        if dl_mgr is not None:
+            dl_mgr.set_root(app.state.downloads_root)
         return {"ok": True, "runs_root": str(app.state.runs_root)}
 
     @app.get("/runs/{run_id}/subtitles")
@@ -591,6 +632,54 @@ def create_app(
         except FileNotFoundError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return job_to_dto(job, mgr)
+
+    # ---------------------------------------------------------------- 下载（独立于流水线）
+
+    @app.post("/download", response_model=DownloadOut, status_code=202)
+    def start_download(req: DownloadRequest) -> DownloadOut:
+        """提交下载任务。只接受 url / cookie_mode；非法 URL/Cookie 直接 400，不入队。"""
+        mgr = _downloads()
+        try:
+            task = mgr.submit(req.url, cookie_mode=req.cookie_mode)
+        except (_DlInvalidUrl, _DlError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        dto = mgr.get(task.download_id)
+        if dto is None:
+            raise HTTPException(status_code=500, detail="下载任务创建后立即丢失")
+        return DownloadOut(**dto)
+
+    @app.get("/downloads", response_model=DownloadListOut)
+    def list_downloads() -> DownloadListOut:
+        mgr = _downloads()
+        items = mgr.list()
+        return DownloadListOut(downloads=items, total=len(items))
+
+    @app.get("/downloads/{download_id}", response_model=DownloadOut)
+    def get_download(download_id: str) -> DownloadOut:
+        mgr = _downloads()
+        dto = mgr.get(download_id)
+        if dto is None:
+            raise HTTPException(status_code=404, detail="下载任务不存在")
+        return DownloadOut(**dto)
+
+    def _cancel_download(download_id: str) -> DownloadOut:
+        mgr = _downloads()
+        try:
+            dto = mgr.cancel(download_id)
+        except DownloadNotFound as exc:
+            raise HTTPException(status_code=404, detail="下载任务不存在") from exc
+        except DownloadFinished as exc:
+            raise HTTPException(status_code=409, detail="下载任务已结束，无法取消") from exc
+        return DownloadOut(**dto)
+
+    @app.post("/downloads/{download_id}/cancel", response_model=DownloadOut)
+    def cancel_download(download_id: str) -> DownloadOut:
+        return _cancel_download(download_id)
+
+    # 兼容计划文档里的单数写法
+    @app.post("/download/{download_id}/cancel", response_model=DownloadOut, include_in_schema=False)
+    def cancel_download_alias(download_id: str) -> DownloadOut:
+        return _cancel_download(download_id)
 
     @app.get("/jobs", response_model=JobListOut)
     def list_jobs(limit: int = Query(default=50, ge=1, le=500)) -> JobListOut:

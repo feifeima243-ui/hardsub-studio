@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class QcSummary(BaseModel):
@@ -137,3 +137,38 @@ class ReburnRequest(BaseModel):
     # True = 用提交的列表整体替换（编辑器语义：表格就是全量字幕）
     # False = 只按 segment_id 增量更新
     replace_all: bool = False
+
+
+class DownloadRequest(BaseModel):
+    """POST /download 的请求体：只允许 url 与可选 cookie_mode。
+
+    extra="forbid"：客户端传 outdir / ydl_opts 等任意字段会被直接拒绝（422）。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    url: str
+    cookie_mode: str | None = None
+
+
+class DownloadOut(BaseModel):
+    download_id: str
+    state: Literal["queued", "running", "done", "failed", "cancelled"]
+    url: str
+    filename: str | None = None
+    downloaded_path: str | None = None
+    error: str | None = None
+    percent: float = 0.0
+    downloaded_bytes: int = 0
+    total_bytes: int | None = None
+    speed: float | None = None
+    eta: float | None = None
+    queue_position: int | None = None
+    created_at: float | None = None
+    started_at: float | None = None
+    finished_at: float | None = None
+
+
+class DownloadListOut(BaseModel):
+    downloads: list[DownloadOut]
+    total: int

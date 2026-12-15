@@ -119,7 +119,7 @@ def sanitize_filename(title: Any, *, max_length: int = 80) -> str:
 # --------------------------------------------------------------------------- Cookie
 
 
-def _normalize_cookie_mode(cookie_mode: Any) -> str | None:
+def normalize_cookie_mode(cookie_mode: Any) -> str | None:
     """``None``/空 → 不读 Cookie；只接受 chrome/edge/firefox。"""
     if cookie_mode is None:
         return None
@@ -377,7 +377,7 @@ def download(
     clean_url = validate_url(url)
     out = Path(outdir)
     out.mkdir(parents=True, exist_ok=True)
-    cookie = _normalize_cookie_mode(cookie_mode)
+    cookie = normalize_cookie_mode(cookie_mode)
     if cancel_event is not None and cancel_event.is_set():
         raise DownloadCancelled("下载已取消")
 
@@ -461,3 +461,7 @@ def download(
         _cleanup_partial(out, before, state, stem)
         raise DownloadError("下载得到的文件为空（0 字节），可能下载被中断或站点返回异常")
     return path
+
+
+# 兼容旧私有名（内部使用）
+_normalize_cookie_mode = normalize_cookie_mode

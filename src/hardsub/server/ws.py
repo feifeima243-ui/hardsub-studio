@@ -146,7 +146,7 @@ class Broadcaster:
                 )
 
 
-def make_ws_router(broadcaster: Broadcaster, snapshot_provider) -> APIRouter:
+def make_ws_router(broadcaster: Broadcaster, snapshot_provider, downloads_provider=None) -> APIRouter:
     router = APIRouter()
 
     @router.websocket("/ws/progress")
@@ -169,6 +169,15 @@ def make_ws_router(broadcaster: Broadcaster, snapshot_provider) -> APIRouter:
                     "jobs": [],
                     "error": f"{type(exc).__name__}: {exc}",
                 }
+            # 下载任务快照：只加字段，失败也不影响主快照/连接
+            if downloads_provider is not None:
+                try:
+                    downloads = downloads_provider()
+                    snapshot["downloads"] = downloads if isinstance(downloads, list) else []
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("构造下载快照失败：%s: %s", type(exc).__name__, exc)
+                    snapshot["downloads"] = []
+                    snapshot["downloads_error"] = f"{type(exc).__name__}: {exc}"
             await ws.send_json(snapshot)
 
             while True:
