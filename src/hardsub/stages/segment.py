@@ -19,6 +19,7 @@ import numpy as np
 
 from ..config import AppConfig
 from ..contracts.media import VideoMeta
+from ..contracts.subtitles import Subtitles
 from ..contracts.regions import RegionIndex, RegionTrack
 from ..contracts.subtitles import BBox, Segment, Subtitles
 from ..errors import StageError
@@ -51,6 +52,7 @@ class SegmentStage(Stage):
         version="2",
         # v2: bbox 改为"每条自己的识别框中位数"（M3 边界精修需要），不再复用整条轨迹的中位框
         produces=("segments", "titles", "rejected"),
+        validators=(("segments", Subtitles),),
     )
 
     def config_slice(self, cfg: AppConfig) -> dict:

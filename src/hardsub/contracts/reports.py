@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field
 
@@ -55,12 +55,20 @@ class QcIssue(HsrModel):
 
 
 class QCReport(Versioned):
-    """S120 产物骨架。M5/M6 填充具体检查项。"""
+    """S120 质检报告。
 
-    run_id: str
+    与 s120 实际写出的 dict 对齐（v1.2 回放校验时发现模型过严）：
+    - ``run_id`` 旧产物未必写，允许缺省；
+    - ``metrics`` 是混合类型（如 resolution 是字符串、meta_ok 是布尔），不能限定 float；
+    - ``readback`` / ``final`` 是 s120 真实产物的一部分，必须显式声明（extra="forbid"）。
+    """
+
+    run_id: str = ""
     issues: list[QcIssue] = Field(default_factory=list)
-    metrics: dict[str, float] = Field(default_factory=dict)
+    metrics: dict[str, Any] = Field(default_factory=dict)
     passed: bool = True
+    readback: list[dict[str, Any]] = Field(default_factory=list)
+    final: str | None = None
 
     def add(self, code: str, detail: str, level: str = "warn", segment_id: str | None = None) -> None:
         self.issues.append(QcIssue(level=level, code=code, detail=detail, segment_id=segment_id))  # type: ignore[arg-type]

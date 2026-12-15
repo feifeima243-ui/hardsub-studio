@@ -129,6 +129,22 @@ def _usage_summary(run_dir: Path) -> dict:
     }
 
 
+def _qc_contract_warnings(run_dir: Path) -> list[str]:
+    """对历史 qc 报告做非严格校验；异常/失败都只返回告警，不让接口炸掉。"""
+    path = run_dir / ARTIFACT_PATHS["qc_json"]
+    if not path.is_file():
+        return []
+    try:
+        from ..contracts.reports import QCReport
+        from ..orchestrator.stage import validate_artifact
+
+        return validate_artifact(
+            path, QCReport, stage_id="s120_qc", artifact="report_json", strict=False,
+        )
+    except Exception as exc:  # noqa: BLE001 - 校验器本身异常也不能影响历史列表
+        return [f"阶段 s120_qc 的产物 report_json 校验器异常：{type(exc).__name__}: {exc}"]
+
+
 def _artifacts(run_dir: Path) -> dict[str, str]:
     found: dict[str, str] = {}
     for name, rel in ARTIFACT_PATHS.items():
@@ -196,6 +212,11 @@ def summarize_run(run_dir: Path) -> RunSummary:
             if value is not None:
                 elapsed += value
                 has_elapsed = True
+
+    # 历史读取路径的契约校验：失败只记告警/标 degraded，绝不抛异常
+    qc_warnings = _qc_contract_warnings(run_dir)
+    if qc_warnings:
+        degraded_reason = (degraded_reason + "；" if degraded_reason else "") + "；".join(qc_warnings)[:300]
 
     input_path = _as_str(manifest.get("input_path"))
     created_at = _as_str(manifest.get("created_at"))

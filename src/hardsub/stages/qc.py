@@ -19,6 +19,7 @@ from PIL import Image
 
 from ..backends.ocr import build_ocr
 from ..config import AppConfig
+from ..contracts.reports import QCReport
 from ..contracts.subtitles import Subtitles
 from ..errors import StageError
 from ..media.reader import sample_frames
@@ -36,6 +37,7 @@ class QcStage(Stage):
         id="s120_qc", title="自动质检（回读 OCR + 漏擦 + 元数据）",
         deps=("s70_translate", "s80_mask", "s100_mux", "s110_burnin"), version="6", heavy=True,
         produces=("report_json", "report_html"),
+        validators=(("report_json", QCReport),),
     )
 
     def config_slice(self, cfg: AppConfig) -> dict:

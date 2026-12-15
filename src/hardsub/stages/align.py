@@ -38,6 +38,7 @@ class AlignStage(Stage):
         version="4",
         # v4: 参考掩膜存在度替代 max-XOR，解决淡出导致的 end 系统性偏晚
         produces=("segments_final", "qc"),
+        validators=(("segments_final", Subtitles),),
     )
 
     def config_slice(self, cfg: AppConfig) -> dict:

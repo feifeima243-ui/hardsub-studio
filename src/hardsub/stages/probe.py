@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..config import AppConfig
+from ..contracts.media import VideoMeta
 from ..errors import ToolchainError
 from ..media.ffprobe import probe_video
 from ..orchestrator.stage import Stage, StageContext, StageSpec
@@ -18,6 +19,7 @@ class ProbeStage(Stage):
         deps=(),
         version="2",
         produces=("meta",),
+        validators=(("meta", VideoMeta),),
     )
 
     def config_slice(self, cfg: AppConfig) -> dict:

@@ -447,8 +447,23 @@ def create_app(
         if not Path(video_path).is_file():
             video_path = ""
 
+        # 历史产物读取路径：契约校验失败只降级告警，不影响字幕编辑
+        warnings: list[str] = []
+        try:
+            from ..contracts.subtitles import Subtitles
+            from ..orchestrator.stage import validate_artifact
+
+            warnings = validate_artifact(
+                seg_file, Subtitles, stage_id="s70_translate", artifact="segments_tgt", strict=False,
+            )
+        except Exception as exc:  # noqa: BLE001
+            warnings = [f"阶段 s70_translate 的产物 segments_tgt 校验器异常：{type(exc).__name__}: {exc}"]
+        if warnings:
+            logger.warning("字幕文件契约校验降级（%s）：%s", run_id, "；".join(warnings)[:300])
+
         return {
             "run_id": run_id,
+            "warnings": warnings,
             "video_path": video_path,
             "segments": [
                 {

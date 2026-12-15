@@ -20,6 +20,7 @@ from ..backends.translate.quality import check_alignment
 from ..backends.translate.base import TokenUsage, estimate_cost
 from ..backends.translate.registry import build_chain, load_glossary
 from ..config import AppConfig
+from ..contracts.subtitles import Subtitles
 from ..contracts.media import VideoMeta
 from ..contracts.subtitles import Segment, Subtitles
 from ..errors import HsrError, StageError
@@ -37,6 +38,7 @@ class TranslateStage(Stage):
         version="1",
         heavy=True,
         produces=("segments_tgt", "tgt_srt", "report"),
+        validators=(("segments_tgt", Subtitles),),
     )
 
     def config_slice(self, cfg: AppConfig) -> dict:
